@@ -1,7 +1,7 @@
 {{ instituicao_nome }}
 ========================================
 
-{% block conteudo %}{% endblock %}
+{% autoescape off %}{% block conteudo %}{% endblock %}{% endautoescape %}
 
 ----------------------------------------
 {{ instituicao_nome }}

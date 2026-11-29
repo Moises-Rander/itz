@@ -1,0 +1,8 @@
+{% extends 'notifications/base.txt' %}
+{% block conteudo %}Olá, {{ nome }}! Recebemos um pedido para definir a senha do seu acesso ao portal do aluno.
+
+Defina a nova senha neste link:
+{{ link }}
+
+O link vale por {{ validade_dias }} dias e só pode ser usado uma vez. Se não foi você que pediu, ignore este email: sua senha continua a mesma.
+{% endblock %}

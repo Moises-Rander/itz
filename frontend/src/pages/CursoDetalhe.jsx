@@ -1,5 +1,5 @@
-import { useParams } from 'react-router-dom'
-import { Clock, BookOpen, PlayCircle } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
+import { Clock, BookOpen, Layers, PlayCircle } from 'lucide-react'
 import { Spinner, ErrorState } from '@/components/common/StateComponents'
 import { Cabecalho, LayoutDetalhe } from '@/components/catalogo/DetalheSecoes'
 import ListaAulas from '@/components/catalogo/ListaAulas'
@@ -31,7 +31,19 @@ export default function CursoDetalhe() {
           </>
         }
       />
-      <LayoutDetalhe turmas={curso.turmas}>
+      <LayoutDetalhe turmas={curso.turmas} nome={curso.nome} professores={curso.professor ? [curso.professor] : []}>
+        {curso.formacoes.length > 0 && (
+          <p className="mb-8 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/60 p-4 text-sm">
+            <Layers className="h-4 w-4 text-primary" />
+            Este curso também é módulo {curso.formacoes.length === 1 ? 'da formação' : 'das formações'}
+            {curso.formacoes.map((f, i) => (
+              <span key={f.slug}>
+                <Link to={`/formacoes/${f.slug}`} className="font-medium text-primary hover:underline">{f.nome}</Link>
+                {i < curso.formacoes.length - 1 ? ',' : '.'}
+              </span>
+            ))}
+          </p>
+        )}
         <section>
           <h2 className="mb-5 flex items-center gap-2 text-2xl font-bold">
             <BookOpen className="h-6 w-6 text-primary" /> Aulas

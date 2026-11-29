@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CalendarDays, Clock, MapPin, UserRound, GraduationCap } from 'lucide-react'
+import { CalendarDays, Clock, MapPin, GraduationCap } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -66,11 +66,6 @@ export default function TurmaOferta({ turma }) {
               <p className="text-muted-foreground">Horários a definir</p>
             )}
           </Info>
-          {turma.professores.length > 0 && (
-            <Info icon={UserRound}>
-              <p className="font-medium">{turma.professores.map((p) => p.nome).join(', ')}</p>
-            </Info>
-          )}
           <Info icon={MapPin}>
             <p className="font-medium">Presencial</p>
             <p className="text-xs text-muted-foreground">{CONTATO.endereco}</p>

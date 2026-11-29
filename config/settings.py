@@ -197,6 +197,10 @@ CORS_ALLOWED_ORIGINS = [
 CSRF_TRUSTED_ORIGINS = [
     o for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o
 ]
+# Portal do aluno: o front-end (outro subdomínio, mesmo site) usa a sessão em
+# cookie. Ele precisa enviar cookies (credentials) e é origem confiável de CSRF.
+CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS += [o for o in CORS_ALLOWED_ORIGINS if o not in CSRF_TRUSTED_ORIGINS]
 
 # No Google Cloud Run (que define K_SERVICE), libera a URL *.run.app do serviço:
 # o Admin funciona logo no primeiro deploy, antes do domínio próprio existir.
@@ -204,9 +208,10 @@ if os.environ.get('K_SERVICE'):
     ALLOWED_HOSTS.append('.run.app')
     CSRF_TRUSTED_ORIGINS.append('https://*.run.app')
 
-# Django REST Framework — a API é só pública (site + matrícula); não há login
-# pela API. Cada view libera o acesso explicitamente com AllowAny; o padrão
-# nega tudo, para que uma view nova não fique aberta por engano.
+# Django REST Framework — API pública (site + matrícula) e portal do aluno
+# (login próprio, ver matriculas/portal_auth.py). Cada view declara o acesso
+# (AllowAny ou IsAluno); o padrão nega tudo, para que uma view nova não fique
+# aberta por engano.
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (),
     'DEFAULT_PERMISSION_CLASSES': (
@@ -218,6 +223,8 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'checkout': os.environ.get('THROTTLE_CHECKOUT', '10/hour'),
         'simular': os.environ.get('THROTTLE_SIMULAR', '60/min'),
+        'portal_login': os.environ.get('THROTTLE_PORTAL_LOGIN', '20/hour'),
+        'portal_senha': os.environ.get('THROTTLE_PORTAL_SENHA', '5/hour'),
     },
     # Quantos proxies a hospedagem coloca na frente do Django (para achar o IP real).
     'NUM_PROXIES': int(os.environ['NUM_PROXIES']) if os.environ.get('NUM_PROXIES') else None,
@@ -258,6 +265,10 @@ ASAAS_API_KEY = os.environ.get('ASAAS_API_KEY', '')
 ASAAS_BASE_URL = os.environ.get('ASAAS_BASE_URL', 'https://sandbox.asaas.com/api/v3')
 # Token validado no header do webhook (Asaas envia em 'asaas-access-token').
 ASAAS_WEBHOOK_TOKEN = os.environ.get('ASAAS_WEBHOOK_TOKEN', 'troque-este-token-do-webhook')
+
+# Token da rotina diária (lembretes e atrasos de mensalidade), enviado pelo
+# agendador em "Authorization: Bearer <token>". Vazio = endpoint desligado.
+TAREFAS_TOKEN = os.environ.get('TAREFAS_TOKEN', '')
 
 # --- Regras da matrícula ---
 # Parcelamento no cartão: até MAX_PARCELAS; o acréscimo de cada opção é

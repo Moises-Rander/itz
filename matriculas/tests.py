@@ -6,7 +6,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from cursos.models import Aula, Curso, Formacao, HorarioAula, Modulo, Professor, Turma
+from cms.models import MembroEquipe
+from cursos.models import Aula, Curso, Formacao, HorarioAula, ModuloFormacao, Turma
 from matriculas.models import Aluno, Cupom, Matricula, Promocao, TaxaParcelamento, Vaga
 from matriculas.services import (
     calcular_preco,
@@ -19,6 +20,7 @@ from matriculas.services import (
 HOJE = date.today()
 CPF = '39053344705'
 CPF2 = '11144477735'
+SENHA = 'Teologia#2027'
 
 
 def aluno_payload(cpf=CPF):
@@ -27,19 +29,25 @@ def aluno_payload(cpf=CPF):
 
 
 class Base(TestCase):
-    """Catálogo: Hebraico e Grego (cursos com aulas), Formação Teologia I."""
+    """Catálogo: Hebraico e Grego (cursos com aulas e professora), Formação
+    Teologia I com os dois como módulos (turmas ainda não vinculadas)."""
 
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()  # limites de tentativa (throttle) não vazam entre testes
         self.api = APIClient()
-        self.prof = Professor.objects.create(nome='Prof. Ana', titulacao='Mestre')
-        self.hebraico = Curso.objects.create(nome='Hebraico Básico', carga_horaria=40)
-        self.grego = Curso.objects.create(nome='Grego Básico', carga_horaria=30)
+        self.prof = MembroEquipe.objects.create(nome='Prof. Ana', cargo='Professor',
+                                                titulacao='Mestre')
+        self.hebraico = Curso.objects.create(nome='Hebraico Básico', carga_horaria=40,
+                                             professor=self.prof)
+        self.grego = Curso.objects.create(nome='Grego Básico', carga_horaria=30,
+                                          professor=self.prof)
         Aula.objects.create(curso=self.hebraico, nome='Alfabeto', ordem=1)
         Aula.objects.create(curso=self.hebraico, nome='Verbos', ordem=2)
-        self.form = Formacao.objects.create(nome='Teologia I', carga_horaria=360)
-        m1 = Modulo.objects.create(formacao=self.form, nome='Línguas', ordem=1)
-        Aula.objects.create(modulo=m1, nome='Hebraico instrumental', ordem=1)
-        Aula.objects.create(modulo=m1, nome='Grego instrumental', ordem=2)
+        self.form = Formacao.objects.create(nome='Teologia I', carga_horaria=360,
+                                            valor_mensalidade_padrao=Decimal('250'))
+        ModuloFormacao.objects.create(formacao=self.form, curso=self.hebraico, ordem=1)
+        ModuloFormacao.objects.create(formacao=self.form, curso=self.grego, ordem=2)
 
         self.t_heb = self._turma(self.hebraico, HOJE + timedelta(days=10), vagas=2)
         self.t_gre = self._turma(self.grego, HOJE + timedelta(days=60), vagas=5)
@@ -48,11 +56,10 @@ class Base(TestCase):
     def _turma(self, produto, inicio, vagas, preco='200'):
         campo = 'formacao' if isinstance(produto, Formacao) else 'curso'
         t = Turma.objects.create(
-            **{campo: produto}, codigo='2027.1', preco=Decimal(preco),
+            **{campo: produto}, codigo='2027.1', valor_matricula=Decimal(preco),
             status=Turma.Status.PUBLICADA,
             data_inicio=inicio, data_fim=inicio + timedelta(days=30), vagas=vagas,
         )
-        t.professores.add(self.prof)
         HorarioAula.objects.create(turma=t, dia_semana=1, hora_inicio='19:00', hora_fim='22:00')
         return t
 
@@ -61,7 +68,8 @@ class Base(TestCase):
             'nome': 'A', 'sobrenome': 'B', 'email': 'a@x.com', 'telefone': '98999990000'})
         m = Matricula.objects.create(
             aluno=aluno, turma=turma, status=status, metodo='PIX',
-            valor_original=turma.preco, valor_a_vista=turma.preco, valor_total=turma.preco,
+            valor_original=turma.valor_matricula, valor_a_vista=turma.valor_matricula,
+            valor_total=turma.valor_matricula,
             termos_aceitos_em=timezone.now(),
             reserva_expira_em=expira or timezone.now() + timedelta(minutes=30),
         )
@@ -69,10 +77,14 @@ class Base(TestCase):
         return m
 
     def _checkout(self, turma, **extra):
-        dados = {'turma': turma.pk, 'aluno': aluno_payload(extra.pop('cpf', CPF)),
-                 'metodo': 'PIX', 'aceite_termos': True, **extra}
+        """Checkout de aluno novo. ``cpf`` diferente do padrão = outra pessoa, em
+        outro navegador (sem a sessão do portal de quem já se matriculou)."""
+        cpf = extra.pop('cpf', CPF)
+        cliente = self.api if cpf == CPF else APIClient()
+        dados = {'turma': turma.pk, 'aluno': aluno_payload(cpf),
+                 'senha': SENHA, 'metodo': 'PIX', 'aceite_termos': True, **extra}
         with self.captureOnCommitCallbacks(execute=True):
-            return self.api.post('/api/checkout/', dados, format='json')
+            return cliente.post('/api/checkout/', dados, format='json')
 
 
 class DisponibilidadeTests(Base):
@@ -99,17 +111,17 @@ class DisponibilidadeTests(Base):
 
     def test_turma_exige_datas_e_vagas(self):
         from django.core.exceptions import ValidationError
-        t = Turma(formacao=self.form, codigo='X', preco=1)
+        t = Turma(formacao=self.form, codigo='X', valor_matricula=1)
         with self.assertRaises(ValidationError):
             t.clean()
-        t = Turma(curso=self.hebraico, formacao=self.form, codigo='X', preco=1,
+        t = Turma(curso=self.hebraico, formacao=self.form, codigo='X', valor_matricula=1,
                   data_inicio=HOJE, data_fim=HOJE, vagas=1)
         with self.assertRaises(ValidationError):
             t.clean()
 
 
 class VagasTests(Base):
-    def test_formacao_ocupa_vaga_so_na_propria_turma(self):
+    def test_formacao_sem_modulos_vinculados_ocupa_so_a_propria_turma(self):
         self._matricula(self.t_form)
         self.assertEqual(self.t_form.vagas_disponiveis(), 2)
         self.assertEqual(self.t_heb.vagas_disponiveis(), 2)
@@ -180,7 +192,7 @@ class CheckoutTests(Base):
         destinos = sorted(e.to[0] for e in mail.outbox)
         self.assertEqual(destinos, ['maria@x.com', 'reitor@x.com'])
         reitor = next(e for e in mail.outbox if e.to == ['reitor@x.com']).body
-        for dado in ('Maria Souza', '390.533.447-05', 'Formação', 'Teologia I', 'Prof. Ana', '19:00'):
+        for dado in ('Maria Souza', '390.533.447-05', 'Formação', 'Teologia I', '19:00'):
             self.assertIn(dado, reitor)
 
     def test_cartao_parcelado_confirma_na_hora(self):
@@ -250,13 +262,20 @@ class CheckoutTests(Base):
 
 
 class CatalogoApiTests(Base):
-    def test_catalogo_lista_so_o_que_tem_turma_disponivel(self):
-        Curso.objects.create(nome='Sem Turma', carga_horaria=10)
+    def test_catalogo_lista_publicados_com_e_sem_turma(self):
+        Curso.objects.create(nome='Aaa Sem Turma', carga_horaria=10)
+        Curso.objects.create(nome='Oculto', publicado=False)
         itens = self.api.get('/api/catalogo/').json()
-        self.assertEqual({i['nome'] for i in itens}, {'Teologia I', 'Hebraico Básico', 'Grego Básico'})
-        form = next(i for i in itens if i['tipo'] == 'formacao')
+        self.assertEqual([i['nome'] for i in itens],
+                         ['Teologia I', 'Grego Básico', 'Hebraico Básico', 'Aaa Sem Turma'])
+        sem_turma = itens[-1]
+        self.assertFalse(sem_turma['matriculas_abertas'])
+        self.assertIsNone(sem_turma['preco'])
+        self.assertIsNone(sem_turma['proxima_turma'])
+        form = itens[0]
+        self.assertTrue(form['matriculas_abertas'])
         self.assertEqual(form['carga_horaria'], 360)
-        self.assertEqual(form['qtd_modulos'], 1)
+        self.assertEqual(form['qtd_modulos'], 2)
         self.assertEqual(self.api.get('/api/catalogo/?tipo=formacao').json()[0]['tipo'], 'formacao')
         self.assertEqual(self.api.get('/api/catalogo/?tipo=curso').json()[0]['tipo'], 'curso')
 
@@ -265,14 +284,39 @@ class CatalogoApiTests(Base):
         self.assertEqual([a['nome'] for a in r['aulas']], ['Alfabeto', 'Verbos'])
         turma = r['turmas'][0]
         self.assertEqual(turma['horarios'][0]['dia'], 'Segunda-feira')
-        self.assertEqual(turma['professores'][0]['nome'], 'Prof. Ana')
+        self.assertEqual(r['professor']['nome'], 'Prof. Ana')
+        self.assertEqual(r['professor']['titulacao'], 'Mestre')
+        self.assertEqual(r['formacoes'], [{'nome': 'Teologia I', 'slug': self.form.slug}])
+
+    def test_curso_sem_turma_aparece_sem_turmas(self):
+        self.t_gre.status = Turma.Status.RASCUNHO
+        self.t_gre.save()
+        r = self.api.get(f'/api/cursos/{self.grego.slug}/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['turmas'], [])
 
     def test_detalhe_da_formacao_traz_modulos_e_aulas(self):
         r = self.api.get(f'/api/formacoes/{self.form.slug}/').json()
-        self.assertEqual(r['modulos'][0]['nome'], 'Línguas')
-        self.assertEqual([a['nome'] for a in r['modulos'][0]['aulas']],
-                         ['Hebraico instrumental', 'Grego instrumental'])
+        self.assertEqual([m['nome'] for m in r['modulos']], ['Hebraico Básico', 'Grego Básico'])
+        self.assertEqual([a['nome'] for a in r['modulos'][0]['aulas']], ['Alfabeto', 'Verbos'])
+        self.assertEqual(r['modulos'][0]['slug'], self.hebraico.slug)
+        self.assertEqual([p['nome'] for p in r['professores']], ['Prof. Ana'])  # sem repetir
         self.assertEqual(r['turmas'][0]['codigo'], '2027.1')
+
+    def test_curso_despublicado_some_da_grade_e_do_site(self):
+        self.grego.publicado = False
+        self.grego.save()
+        r = self.api.get(f'/api/formacoes/{self.form.slug}/').json()
+        self.assertEqual([m['nome'] for m in r['modulos']], ['Hebraico Básico'])
+        self.assertEqual(self.api.get(f'/api/cursos/{self.grego.slug}/').status_code, 404)
+
+    def test_professores_da_home_vem_da_equipe(self):
+        MembroEquipe.objects.create(nome='Reitor', cargo='Reitor')  # não dá aula nem destaque
+        MembroEquipe.objects.create(nome='Destaque', cargo='Professor', exibir_na_home=True)
+        nomes = {p['nome'] for p in self.api.get('/api/professores/').json()}
+        self.assertEqual(nomes, {'Prof. Ana', 'Destaque'})
+        home = self.api.get('/api/professores/?home=1').json()
+        self.assertEqual([p['nome'] for p in home], ['Destaque'])
 
     def test_turma_indisponivel_404_no_checkout(self):
         self.t_heb.status = Turma.Status.FECHADA
@@ -289,16 +333,24 @@ class AdminTelasTests(Base):
 
         from accounts.models import User
 
-        self.client.force_login(User.objects.create_superuser(email='adm@x.com', password='x'))
+        su = User.objects.create_superuser(email='adm@x.com', password='x')
+        self.client.force_login(su)
+
+        class _Req:
+            user = su
         self._matricula(self.t_form)
+        from matriculas.models import Mensalidade
+        Mensalidade.objects.create(matricula=Matricula.objects.first(), numero=1,
+                                   valor=Decimal('100'), vencimento=HOJE)
         falhas = []
         for model in admin.site._registry:
             info = (model._meta.app_label, model._meta.model_name)
             urls = [reverse('admin:%s_%s_changelist' % info)]
-            if model is not Matricula:
+            if admin.site._registry[model].has_add_permission(_Req()):
                 urls.append(reverse('admin:%s_%s_add' % info))
             obj = model._default_manager.first()
             if obj:
                 urls.append(reverse('admin:%s_%s_change' % info, args=[obj.pk]))
-            falhas += [(u, s) for u in urls if (s := self.client.get(u).status_code) != 200]
+            falhas += [(u, s) for u in urls
+                       if (s := self.client.get(u, follow=True).status_code) != 200]
         self.assertEqual(falhas, [])

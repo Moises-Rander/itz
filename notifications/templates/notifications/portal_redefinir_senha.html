@@ -1,0 +1,7 @@
+{% extends 'notifications/base.html' %}
+{% block conteudo %}
+<h2 style="margin-top:0; color:#1f3a5f;">Defina sua senha</h2>
+<p>Olá, <strong>{{ nome }}</strong>! Recebemos um pedido para definir a senha do seu acesso ao portal do aluno.</p>
+<p style="text-align:center; margin:24px 0;"><a href="{{ link }}" style="background-color:#1f3a5f; color:#ffffff; text-decoration:none; padding:12px 28px; border-radius:6px; font-weight:bold; display:inline-block;">Definir nova senha</a></p>
+<p style="font-size:13px; color:#888;">O link vale por {{ validade_dias }} dias e só pode ser usado uma vez. Se não foi você que pediu, ignore este email: sua senha continua a mesma.</p>
+{% endblock %}

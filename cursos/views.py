@@ -5,7 +5,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Curso, Formacao, Professor, Turma
+from cms.models import MembroEquipe
+
+from .models import Curso, Formacao, Turma
 from .serializers import (
     CatalogoItemSerializer,
     CursoDetalheSerializer,
@@ -17,7 +19,8 @@ from .serializers import (
 
 
 class CatalogoView(APIView):
-    """Vitrine: cursos avulsos e formações com ao menos uma turma disponível.
+    """Vitrine: todos os cursos e formações publicados; os com matrícula aberta
+    (turma vigente) vêm primeiro.
 
     ``?tipo=curso`` ou ``?tipo=formacao`` filtra; ``?q=`` busca pelo nome.
     """
@@ -33,10 +36,9 @@ class CatalogoView(APIView):
             qs = modelo.objects.filter(publicado=True)
             if busca:
                 qs = qs.filter(nome__icontains=busca)
-            for produto in qs:
-                turmas = turmas_disponiveis(produto)
-                if turmas:
-                    itens.append((produto, turmas))
+            grupo = [(produto, turmas_disponiveis(produto)) for produto in qs]
+            grupo.sort(key=lambda par: (not par[1], par[0].nome.lower()))
+            itens += grupo
         return Response(CatalogoItemSerializer(itens, many=True, context={'request': request}).data)
 
 
@@ -67,13 +69,16 @@ class TurmaCheckoutView(APIView):
 
 
 class ProfessorListView(ListAPIView):
-    """Professores; ``?home=1`` traz só os destacados na home."""
+    """Professores (membros da equipe ativos que dão algum curso, ou destacados na
+    home); ``?home=1`` traz só os destacados na home."""
 
     permission_classes = (AllowAny,)
     serializer_class = ProfessorSerializer
 
     def get_queryset(self):
-        qs = Professor.objects.all()
+        from django.db.models import Q
+        qs = MembroEquipe.objects.filter(is_ativo=True).filter(
+            Q(exibir_na_home=True) | Q(cursos__isnull=False)).distinct()
         if self.request.query_params.get('home'):
             qs = qs.filter(exibir_na_home=True)
         return qs

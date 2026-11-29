@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Clock, ArrowRight, GraduationCap, CalendarDays, Layers } from 'lucide-react'
+import { Clock, ArrowRight, GraduationCap, CalendarDays, Layers, Lock } from 'lucide-react'
 import { Card, CardContent, CardFooter } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,7 @@ import { tipoLabel, cargaHorariaLabel, formatarData } from '@/lib/format'
 const linkProduto = (item) =>
   item.tipo === 'formacao' ? `/formacoes/${item.slug}` : `/cursos/${item.slug}`
 
-// Card da vitrine: curso avulso ou formação com turma disponível.
+// Card da vitrine: curso ou formação publicado. Sem turma vigente: sem preço.
 export default function ProdutoCard({ item }) {
   const destino = linkProduto(item)
   return (
@@ -42,11 +42,19 @@ export default function ProdutoCard({ item }) {
               <Layers className="h-4 w-4" /> {item.qtd_modulos} módulo{item.qtd_modulos === 1 ? '' : 's'}
             </span>
           )}
-          <span className="flex items-center gap-1">
-            <CalendarDays className="h-4 w-4" /> Início {formatarData(item.proxima_turma.inicio)}
-          </span>
+          {item.proxima_turma && (
+            <span className="flex items-center gap-1">
+              <CalendarDays className="h-4 w-4" /> Início {formatarData(item.proxima_turma.inicio)}
+            </span>
+          )}
         </div>
-        <Preco preco={item.preco} className="mt-4" />
+        {item.matriculas_abertas ? (
+          <Preco preco={item.preco} className="mt-4" />
+        ) : (
+          <p className="mt-4 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+            <Lock className="h-4 w-4" /> Matrículas fechadas
+          </p>
+        )}
       </CardContent>
 
       <CardFooter>

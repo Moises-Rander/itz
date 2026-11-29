@@ -1,0 +1,12 @@
+{% extends 'notifications/base.txt' %}
+{% block conteudo %}Olá, {{ nome }}! Este é um lembrete da sua mensalidade de {{ produto }} (turma {{ turma }}).
+
+Mensalidade: {{ numero }} de {{ total_mensalidades }}
+Valor: R$ {{ valor }}
+Vencimento: {{ vencimento|date:"d/m/Y" }}
+
+Pague pelo portal do aluno com PIX, boleto ou cartão de crédito:
+{{ portal_url }}
+
+Se você já pagou, desconsidere este email.
+{% endblock %}

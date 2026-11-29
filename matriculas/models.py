@@ -1,14 +1,20 @@
-"""Matrícula: aluno (sem login), pagamento via Asaas e ocupação de vagas.
+"""Matrícula: aluno (com acesso ao portal), pagamento via Asaas, vagas e mensalidades.
 
-Fluxo: PENDENTE (reserva de vaga ativa) → CONFIRMADA quando o pagamento cai.
-Sem pagamento dentro do prazo a reserva expira sozinha: a ``Vaga`` deixa de
-contar como ocupada assim que ``reserva_expira_em`` passa — não depende de
-tarefa agendada (o servidor pode estar dormindo).
+Fluxo: PENDENTE (reserva de vaga ativa) → CONFIRMADA quando o pagamento do
+checkout cai. Sem pagamento dentro do prazo a reserva expira sozinha: a ``Vaga``
+deixa de contar como ocupada assim que ``reserva_expira_em`` passa — não depende
+de tarefa agendada (o servidor pode estar dormindo).
+
+O checkout cobra a taxa de matrícula (pode ser 0: confirma sem cobrança). Na
+formação, confirmada a matrícula, as mensalidades são geradas (uma cobrança no
+Asaas para cada) e o aluno paga pelo portal. A matrícula na formação ocupa uma
+vaga na turma dela e em cada turma de módulo vinculada.
 """
 import secrets
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -158,8 +164,38 @@ class TaxaParcelamento(models.Model):
             )
 
 
+class ConfiguracaoPagamento(models.Model):
+    """Configuração única (editada no Admin) das regras de mensalidade."""
+
+    dia_vencimento = models.PositiveSmallIntegerField(
+        'dia de vencimento das mensalidades', default=10,
+        validators=[MinValueValidator(1), MaxValueValidator(28)],
+        help_text='Todas as mensalidades vencem neste dia do mês. A 1ª vence no 2º mês de aula '
+                  '(o 1º mês não tem mensalidade).',
+    )
+    dias_lembrete = models.PositiveSmallIntegerField(
+        'lembrete (dias antes do vencimento)', default=3,
+        help_text='O aluno recebe um email este número de dias antes de cada vencimento.',
+    )
+
+    class Meta:
+        verbose_name = 'configuração de pagamento'
+        verbose_name_plural = 'configuração de pagamento'
+
+    def __str__(self):
+        return 'Configuração de pagamento'
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def atual(cls):
+        return cls.objects.get_or_create(pk=1)[0]
+
+
 class Aluno(models.Model):
-    """Pessoa que se matriculou. Sem login; identificada pelo CPF."""
+    """Pessoa que se matriculou. Identificada pelo CPF; entra no portal com CPF + senha."""
 
     nome = models.CharField('nome', max_length=80)
     sobrenome = models.CharField('sobrenome', max_length=120)
@@ -167,7 +203,13 @@ class Aluno(models.Model):
     email = models.EmailField('email')
     telefone = models.CharField('telefone', max_length=20)
     asaas_customer_id = models.CharField('cliente no Asaas', max_length=60, blank=True)
+    senha = models.CharField('senha (hash)', max_length=128, blank=True, editable=False)
+    ultimo_acesso = models.DateTimeField('último acesso ao portal', null=True, blank=True)
     criado_em = models.DateTimeField('cadastrado em', auto_now_add=True)
+
+    # Para o DRF tratar o aluno logado como ``request.user``.
+    is_authenticated = True
+    is_anonymous = False
 
     class Meta:
         verbose_name = 'aluno'
@@ -186,6 +228,25 @@ class Aluno(models.Model):
         c = self.cpf
         return f'{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}' if len(c) == 11 else c
 
+    # ------------------------------------------------------------- senha
+    @property
+    def tem_senha(self):
+        return bool(self.senha)
+
+    def definir_senha(self, senha):
+        from django.contrib.auth.hashers import make_password
+        self.senha = make_password(senha)
+
+    def conferir_senha(self, senha):
+        from django.contrib.auth.hashers import check_password
+        if not self.senha:
+            return False
+
+        def atualizar(bruta):  # hasher mais forte disponível: regrava o hash
+            self.definir_senha(bruta)
+            self.save(update_fields=['senha'])
+        return check_password(senha, self.senha, atualizar)
+
 
 def _novo_token():
     return secrets.token_urlsafe(24)
@@ -202,6 +263,7 @@ class Matricula(models.Model):
     class Metodo(models.TextChoices):
         PIX = 'PIX', 'PIX'
         CARTAO = 'CARTAO', 'Cartão de crédito'
+        BOLETO = 'BOLETO', 'Boleto'  # só nas mensalidades
 
     aluno = models.ForeignKey(
         Aluno, on_delete=models.PROTECT, related_name='matriculas', verbose_name='aluno'
@@ -215,8 +277,14 @@ class Matricula(models.Model):
     metodo = models.CharField('forma de pagamento', max_length=8, choices=Metodo.choices)
     parcelas = models.PositiveSmallIntegerField('parcelas', default=1)
 
-    # Valores (congelados no momento da compra)
-    valor_original = models.DecimalField('preço da turma', max_digits=10, decimal_places=2)
+    # Valores (congelados no momento da compra). O checkout cobra a taxa de
+    # matrícula; as mensalidades (formação) são cobradas depois, pelo portal.
+    valor_mensalidade = models.DecimalField(
+        'valor da mensalidade', max_digits=10, decimal_places=2, null=True, blank=True,
+    )
+    qtd_mensalidades = models.PositiveSmallIntegerField('mensalidades', default=0)
+    valor_original = models.DecimalField('taxa de matrícula (tabela)', max_digits=10,
+                                         decimal_places=2)
     desconto_promocao = models.DecimalField(
         'desconto da promoção', max_digits=10, decimal_places=2, default=Decimal('0.00')
     )
@@ -281,6 +349,72 @@ class Matricula(models.Model):
     @property
     def valor_parcela(self):
         return (self.valor_total / self.parcelas).quantize(Decimal('0.01'))
+
+
+class Mensalidade(models.Model):
+    """Uma mensalidade da matrícula: cobrança própria no Asaas (PIX, boleto ou
+    cartão, à escolha do aluno no portal)."""
+
+    class Status(models.TextChoices):
+        PENDENTE = 'PENDENTE', 'Em aberto'
+        VENCIDA = 'VENCIDA', 'Vencida'
+        PAGA = 'PAGA', 'Paga'
+        CANCELADA = 'CANCELADA', 'Cancelada'
+
+    matricula = models.ForeignKey(
+        Matricula, on_delete=models.CASCADE, related_name='mensalidades',
+        verbose_name='matrícula',
+    )
+    numero = models.PositiveSmallIntegerField('nº')
+    valor = models.DecimalField('valor', max_digits=10, decimal_places=2)
+    vencimento = models.DateField('vencimento')
+    status = models.CharField('status', max_length=10, choices=Status.choices,
+                              default=Status.PENDENTE)
+
+    # Asaas
+    asaas_payment_id = models.CharField('cobrança no Asaas', max_length=60, blank=True,
+                                        db_index=True)
+    fatura_url = models.URLField('fatura no Asaas', max_length=300, blank=True)
+    boleto_url = models.URLField('boleto (PDF)', max_length=300, blank=True)
+    linha_digitavel = models.CharField('linha digitável', max_length=80, blank=True)
+    pix_copia_cola = models.TextField('PIX copia e cola', blank=True)
+    pix_qrcode = models.TextField('QR Code PIX (base64)', blank=True)
+
+    metodo = models.CharField('pago com', max_length=8, choices=Matricula.Metodo.choices,
+                              blank=True)
+    paga_em = models.DateTimeField('paga em', null=True, blank=True)
+    lembrete_enviado_em = models.DateTimeField('lembrete enviado em', null=True, blank=True)
+    vencida_avisada_em = models.DateTimeField('reitor avisado do atraso em', null=True,
+                                              blank=True)
+    criada_em = models.DateTimeField('criada em', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'mensalidade'
+        verbose_name_plural = 'mensalidades'
+        ordering = ['matricula', 'numero']
+        constraints = [
+            models.UniqueConstraint(fields=['matricula', 'numero'],
+                                    name='mensalidade_numero_unico_por_matricula'),
+        ]
+
+    def __str__(self):
+        return f'{self.numero}/{self.matricula.qtd_mensalidades} — {self.matricula.aluno.nome_completo}'
+
+    @property
+    def em_aberto(self):
+        return self.status in (self.Status.PENDENTE, self.Status.VENCIDA)
+
+    def situacao(self, hoje=None):
+        """Status para exibir: em aberto com vencimento passado = vencida, mesmo
+        antes de o Asaas avisar."""
+        hoje = hoje or timezone.localdate()
+        if self.status == self.Status.PENDENTE and self.vencimento < hoje:
+            return self.Status.VENCIDA
+        return self.status
+
+    @property
+    def referencia_asaas(self):
+        return f'mens-{self.pk}'
 
 
 class VagaQuerySet(models.QuerySet):

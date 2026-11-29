@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { Menu, ChevronDown, GraduationCap } from 'lucide-react'
+import { Menu, ChevronDown, GraduationCap, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -16,6 +16,7 @@ import {
   SheetTrigger,
   SheetClose,
 } from '@/components/ui/sheet'
+import { useSessao } from '@/hooks/usePortal'
 import { NAV_LINKS } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
 import Logo from './Logo'
@@ -25,6 +26,8 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false)
   const isHome = pathname === '/'
   const solid = scrolled || !isHome
+  const { data: aluno } = useSessao()
+  const portalLabel = aluno ? `Olá, ${aluno.nome}` : 'Portal do aluno'
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -86,6 +89,12 @@ export default function Navbar() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button asChild variant={solid ? 'ghost' : 'secondary'} size="sm" className="hidden sm:inline-flex">
+            <Link to="/portal">
+              <UserRound className="mr-1 h-4 w-4" />
+              {portalLabel}
+            </Link>
+          </Button>
           <Button asChild className="hidden sm:inline-flex" size="sm">
             <Link to="/cursos">
               <GraduationCap className="mr-1 h-4 w-4" />
@@ -142,6 +151,11 @@ export default function Navbar() {
                 <SheetClose asChild>
                   <Button asChild className="mt-4">
                     <Link to="/cursos">Matricule-se</Link>
+                  </Button>
+                </SheetClose>
+                <SheetClose asChild>
+                  <Button asChild variant="outline">
+                    <Link to="/portal"><UserRound className="mr-1 h-4 w-4" /> {portalLabel}</Link>
                   </Button>
                 </SheetClose>
               </div>

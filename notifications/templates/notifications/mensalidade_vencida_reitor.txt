@@ -1,0 +1,13 @@
+{% extends 'notifications/base.txt' %}
+{% block conteudo %}Mensalidade em atraso — passou do vencimento sem pagamento.
+
+Aluno: {{ nome }}
+CPF: {{ cpf }}
+Email: {{ email }}
+Telefone: {{ telefone }}
+{{ tipo }}: {{ produto }} — turma {{ turma }}
+Mensalidade: {{ numero }} de {{ total_mensalidades }} — R$ {{ valor }}
+Vencimento: {{ vencimento|date:"d/m/Y" }}
+
+Abrir no Admin: {{ admin_url }}
+{% endblock %}

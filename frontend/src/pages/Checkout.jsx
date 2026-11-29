@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, CreditCard, Lock, QrCode, Tag } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, CreditCard, Lock, LogIn, QrCode, Tag, UserRound } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -14,31 +15,21 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Spinner } from '@/components/common/StateComponents'
+import Campo from '@/components/forms/Campo'
+import CamposCartao, {
+  CARTAO_VAZIO,
+  ENDERECO_VAZIO,
+  cartaoParaApi,
+  validarCartao,
+} from '@/components/pagamento/CamposCartao'
 import { useTurma } from '@/hooks/useCatalogo'
 import { useFinalizarMatricula, usePreco } from '@/hooks/useCheckout'
+import { useSair, useSessao } from '@/hooks/usePortal'
 import { formatarBRL, periodoLabel, tipoLabel } from '@/lib/format'
-import {
-  apenasDigitos,
-  isCpfValido,
-  isEmailValido,
-  maskCartao,
-  maskCEP,
-  maskCPF,
-  maskTelefone,
-} from '@/lib/masks'
+import { apenasDigitos, isCpfValido, isEmailValido, maskCPF, maskTelefone } from '@/lib/masks'
 import { cn } from '@/lib/utils'
 
 const container = 'mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8'
-
-function Campo({ id, label, erro, className, ...props }) {
-  return (
-    <div className={cn('space-y-1.5', className)}>
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} aria-invalid={!!erro} {...props} />
-      {erro && <p className="text-xs text-destructive">{erro}</p>}
-    </div>
-  )
-}
 
 // Achata os erros do DRF ({aluno: {cpf: [...]}, cartao: {nome: [...]}}) nos ids
 // dos campos do formulário ({cpf: '...', nome_cartao: '...'}).
@@ -49,6 +40,7 @@ function errosDaApi(data) {
       if (Array.isArray(valor)) saida[renomear[chave] || chave] = String(valor[0])
     })
   const { aluno, cartao, endereco, ...resto } = data || {}
+  delete resto.cpf_cadastrado
   copiar(aluno)
   copiar(endereco)
   if (Array.isArray(cartao)) saida.numero = String(cartao[0])
@@ -60,6 +52,8 @@ function errosDaApi(data) {
 function Resumo({ turma, preco, parcelas, metodo }) {
   const opcao = preco?.parcelamento?.[parcelas - 1]
   const total = metodo === 'CARTAO' && opcao ? opcao.valor_total : preco?.valor_a_vista
+  const mensalidade = preco?.mensalidade
+  const restantes = mensalidade?.quantidade || 0
   return (
     <Card className="lg:sticky lg:top-24">
       <CardContent className="space-y-4">
@@ -76,7 +70,8 @@ function Resumo({ turma, preco, parcelas, metodo }) {
         {preco ? (
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between">
-              <dt>Preço</dt><dd>{formatarBRL(preco.valor_original)}</dd>
+              <dt>Matrícula</dt>
+              <dd>{formatarBRL(preco.valor_original)}</dd>
             </div>
             {Number(preco.desconto_promocao) > 0 && (
               <div className="flex justify-between text-primary">
@@ -90,13 +85,21 @@ function Resumo({ turma, preco, parcelas, metodo }) {
             )}
             <Separator />
             <div className="flex justify-between text-base font-bold">
-              <dt>Total</dt><dd>{formatarBRL(total)}</dd>
+              <dt>{mensalidade ? 'Pagar agora' : 'Total'}</dt><dd>{formatarBRL(total)}</dd>
             </div>
             {metodo === 'CARTAO' && opcao && opcao.parcelas > 1 && (
               <p className="text-right text-muted-foreground">
                 {opcao.parcelas}x de {formatarBRL(opcao.valor_parcela)}
                 {opcao.com_juros ? ' (com juros)' : ' sem juros'}
               </p>
+            )}
+            {restantes > 0 && (
+              <div className="rounded-md bg-muted/60 p-3 text-muted-foreground">
+                Depois: <strong className="text-foreground">
+                  {restantes} {restantes === 1 ? 'mensalidade' : 'mensalidades'} de {formatarBRL(mensalidade.valor)}
+                </strong>, uma por mês a partir do 2º mês de aula, pagas pelo portal do aluno
+                (PIX, boleto ou cartão).
+              </div>
             )}
           </dl>
         ) : (
@@ -110,7 +113,10 @@ function Resumo({ turma, preco, parcelas, metodo }) {
 export default function Checkout() {
   const { turmaId } = useParams()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { data: turma, isLoading, isError } = useTurma(turmaId)
+  const { data: logado, isLoading: carregandoSessao } = useSessao()
+  const sair = useSair()
 
   const [cupomDigitado, setCupomDigitado] = useState('')
   const [cupom, setCupom] = useState('')
@@ -120,17 +126,19 @@ export default function Checkout() {
   const precoAtual = cupomInvalido ? precoSemCupom : preco
 
   const [aluno, setAluno] = useState({ nome: '', sobrenome: '', cpf: '', email: '', telefone: '' })
+  const [senha, setSenha] = useState({ senha: '', confirmacao: '' })
   const [metodo, setMetodo] = useState('PIX')
   const [parcelas, setParcelas] = useState(1)
   // Dados do cartão: só em memória, enviados direto ao backend e descartados.
-  const [cartao, setCartao] = useState({ nome: '', numero: '', validade: '', cvv: '' })
-  const [endereco, setEndereco] = useState({ cep: '', numero_endereco: '' })
+  const [cartao, setCartao] = useState(CARTAO_VAZIO)
+  const [endereco, setEndereco] = useState(ENDERECO_VAZIO)
   const [aceite, setAceite] = useState(false)
   const [erros, setErros] = useState({})
   const [erroGeral, setErroGeral] = useState('')
+  const [cpfCadastrado, setCpfCadastrado] = useState(false)
   const finalizar = useFinalizarMatricula()
 
-  if (isLoading) return <div className={container}><Spinner label="Carregando turma..." /></div>
+  if (isLoading || carregandoSessao) return <div className={container}><Spinner label="Carregando turma..." /></div>
   if (isError || !turma)
     return (
       <div className={`${container} text-center`}>
@@ -143,6 +151,10 @@ export default function Checkout() {
     )
 
   const voltarPara = `/${turma.produto.tipo === 'formacao' ? 'formacoes' : 'cursos'}/${turma.produto.slug}`
+  const entrarUrl = `/portal/entrar?voltar=${encodeURIComponent(`/matricula/${turma.id}`)}`
+  // Matrícula gratuita (taxa 0 ou cupom de 100%): confirma sem pagamento.
+  const gratuita = !!precoAtual && Number(precoAtual.valor_a_vista) === 0
+  const metodoEfetivo = gratuita ? 'PIX' : metodo
   const set = (setter, campo, mascara) => (e) => {
     const valor = mascara ? mascara(e.target.value) : e.target.value
     setter((s) => ({ ...s, [campo]: valor }))
@@ -150,19 +162,15 @@ export default function Checkout() {
   }
 
   const validar = () => {
-    const e = {}
-    if (!aluno.nome.trim()) e.nome = 'Informe seu nome.'
-    if (!aluno.sobrenome.trim()) e.sobrenome = 'Informe seu sobrenome.'
-    if (!isCpfValido(aluno.cpf)) e.cpf = 'CPF inválido.'
-    if (!isEmailValido(aluno.email)) e.email = 'Email inválido.'
-    if (![10, 11].includes(apenasDigitos(aluno.telefone).length)) e.telefone = 'Informe o telefone com DDD.'
-    if (metodo === 'CARTAO') {
-      if (!cartao.nome.trim()) e.nome_cartao = 'Como está impresso no cartão.'
-      if (apenasDigitos(cartao.numero).length < 13) e.numero = 'Número do cartão inválido.'
-      if (!/^\d{2}\/\d{2}$/.test(cartao.validade)) e.validade = 'Use MM/AA.'
-      if (![3, 4].includes(apenasDigitos(cartao.cvv).length)) e.cvv = 'CVV inválido.'
-      if (apenasDigitos(endereco.cep).length !== 8) e.cep = 'CEP inválido.'
-      if (!endereco.numero_endereco.trim()) e.numero_endereco = 'Informe o número.'
+    const e = metodoEfetivo === 'CARTAO' ? validarCartao(cartao, endereco) : {}
+    if (!logado) {
+      if (!aluno.nome.trim()) e.nome = 'Informe seu nome.'
+      if (!aluno.sobrenome.trim()) e.sobrenome = 'Informe seu sobrenome.'
+      if (!isCpfValido(aluno.cpf)) e.cpf = 'CPF inválido.'
+      if (!isEmailValido(aluno.email)) e.email = 'Email inválido.'
+      if (![10, 11].includes(apenasDigitos(aluno.telefone).length)) e.telefone = 'Informe o telefone com DDD.'
+      if (senha.senha.length < 8) e.senha = 'Use pelo menos 8 caracteres.'
+      else if (senha.senha !== senha.confirmacao) e.confirmacao = 'As senhas não conferem.'
     }
     if (!aceite) e.aceite_termos = 'É preciso aceitar os termos.'
     setErros(e)
@@ -172,31 +180,38 @@ export default function Checkout() {
   const submit = (ev) => {
     ev.preventDefault()
     setErroGeral('')
+    setCpfCadastrado(false)
     if (!validar()) return
-    const [mes, ano] = cartao.validade.split('/')
     const payload = {
       turma: turma.id,
-      aluno,
-      metodo,
-      parcelas: metodo === 'CARTAO' ? parcelas : 1,
+      ...(!logado && { aluno, senha: senha.senha }),
+      metodo: metodoEfetivo,
+      parcelas: metodoEfetivo === 'CARTAO' ? parcelas : 1,
       codigo_cupom: cupomInvalido ? '' : cupom,
       aceite_termos: aceite,
-      ...(metodo === 'CARTAO' && {
-        cartao: { nome: cartao.nome, numero: cartao.numero, mes, ano, cvv: cartao.cvv },
-        endereco,
-      }),
+      ...(metodoEfetivo === 'CARTAO' && { cartao: cartaoParaApi(cartao), endereco }),
     }
+    // Aluno novo sai do checkout já logado no portal (mesmo se o pagamento falhar).
+    const atualizarSessao = () => queryClient.invalidateQueries({ queryKey: ['portal'] })
     finalizar.mutate(payload, {
       onSuccess: (m) => {
-        setCartao({ nome: '', numero: '', validade: '', cvv: '' })
+        setCartao(CARTAO_VAZIO)
+        atualizarSessao()
         navigate(`/matricula/status/${m.token}`, { replace: true })
       },
       onError: (err) => {
+        atualizarSessao()
         const status = err?.response?.status
         if (status === 400) {
-          const e = errosDaApi(err.response.data)
+          const data = err.response.data
+          const e = errosDaApi(data)
+          if (data?.cpf_cadastrado) {
+            setCpfCadastrado(true)
+            delete e.cpf
+          }
           setErros(e)
-          setErroGeral(e.turma || e.non_field_errors || 'Confira os campos destacados.')
+          setErroGeral(e.turma || e.non_field_errors || e.detail ||
+            (data?.cpf_cadastrado ? '' : 'Confira os campos destacados.'))
         } else if (status === 429) {
           setErroGeral('Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.')
         } else {
@@ -210,6 +225,7 @@ export default function Checkout() {
   }
 
   const opcoes = precoAtual?.parcelamento || []
+  const maxParcelas = opcoes.length
 
   return (
     <div className={container}>
@@ -220,27 +236,75 @@ export default function Checkout() {
 
       <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
         <form onSubmit={submit} noValidate className="space-y-6">
-          <Card>
-            <CardContent className="space-y-4">
-              <h2 className="text-xl font-semibold">Seus dados</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Campo id="nome" label="Nome" autoComplete="given-name" value={aluno.nome} onChange={set(setAluno, 'nome')} erro={erros.nome} />
-                <Campo id="sobrenome" label="Sobrenome" autoComplete="family-name" value={aluno.sobrenome} onChange={set(setAluno, 'sobrenome')} erro={erros.sobrenome} />
-                <Campo id="cpf" label="CPF" inputMode="numeric" placeholder="000.000.000-00" value={aluno.cpf} onChange={set(setAluno, 'cpf', maskCPF)} erro={erros.cpf} />
-                <Campo id="telefone" label="Telefone (WhatsApp)" inputMode="tel" autoComplete="tel-national" placeholder="(00) 00000-0000" value={aluno.telefone} onChange={set(setAluno, 'telefone', maskTelefone)} erro={erros.telefone} />
-                <Campo id="email" label="Email" type="email" autoComplete="email" className="sm:col-span-2" value={aluno.email} onChange={set(setAluno, 'email')} erro={erros.email} />
-              </div>
-            </CardContent>
-          </Card>
+          {logado ? (
+            <Card>
+              <CardContent className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <UserRound className="h-9 w-9 rounded-full bg-primary/10 p-2 text-primary" />
+                  <div>
+                    <p className="font-semibold">{logado.nome} {logado.sobrenome}</p>
+                    <p className="text-sm text-muted-foreground">CPF {logado.cpf} · {logado.email}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2 text-sm">
+                  <Button asChild variant="ghost" size="sm"><Link to="/portal/dados">Editar dados</Link></Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={sair.isPending} onClick={() => sair.mutate()}>
+                    Não é você? Sair
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardContent className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-xl font-semibold">Seus dados</h2>
+                  <Link to={entrarUrl} className="text-sm font-medium text-primary hover:underline">
+                    Já tem cadastro? Entrar
+                  </Link>
+                </div>
+                {cpfCadastrado && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-primary/10 p-3 text-sm">
+                    <span>Este CPF já tem cadastro. Entre no portal do aluno para continuar a matrícula.</span>
+                    <Button asChild size="sm"><Link to={entrarUrl}><LogIn className="mr-1 h-4 w-4" /> Entrar</Link></Button>
+                  </div>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Campo id="nome" label="Nome" autoComplete="given-name" value={aluno.nome} onChange={set(setAluno, 'nome')} erro={erros.nome} />
+                  <Campo id="sobrenome" label="Sobrenome" autoComplete="family-name" value={aluno.sobrenome} onChange={set(setAluno, 'sobrenome')} erro={erros.sobrenome} />
+                  <Campo id="cpf" label="CPF" inputMode="numeric" placeholder="000.000.000-00" value={aluno.cpf} onChange={set(setAluno, 'cpf', maskCPF)} erro={erros.cpf} />
+                  <Campo id="telefone" label="Telefone (WhatsApp)" inputMode="tel" autoComplete="tel-national" placeholder="(00) 00000-0000" value={aluno.telefone} onChange={set(setAluno, 'telefone', maskTelefone)} erro={erros.telefone} />
+                  <Campo id="email" label="Email" type="email" autoComplete="email" className="sm:col-span-2" value={aluno.email} onChange={set(setAluno, 'email')} erro={erros.email} />
+                </div>
+                <Separator />
+                <div>
+                  <h3 className="font-semibold">Crie sua senha do portal do aluno</h3>
+                  <p className="text-sm text-muted-foreground">
+                    No portal você acompanha suas matrículas{precoAtual?.mensalidade ? ' e paga as mensalidades' : ''}. Você entra com o CPF e esta senha.
+                  </p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Campo id="senha" label="Senha" type="password" autoComplete="new-password" value={senha.senha} onChange={set(setSenha, 'senha')} erro={erros.senha} dica="Mínimo de 8 caracteres, não só números." />
+                  <Campo id="confirmacao" label="Confirme a senha" type="password" autoComplete="new-password" value={senha.confirmacao} onChange={set(setSenha, 'confirmacao')} erro={erros.confirmacao} />
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardContent className="space-y-5">
-              <h2 className="text-xl font-semibold">Pagamento</h2>
+              <h2 className="text-xl font-semibold">{gratuita ? 'Confirmação' : 'Pagamento'}</h2>
 
+              {gratuita ? (
+                <p className="rounded-md bg-primary/10 p-3 text-sm">
+                  A matrícula é gratuita: não há nada a pagar agora.
+                  {precoAtual?.mensalidade?.quantidade > 0 && ' As mensalidades ficam no portal do aluno.'}
+                </p>
+              ) : (
               <div className="grid gap-3 sm:grid-cols-2">
                 {[
                   { v: 'PIX', label: 'PIX', desc: 'Confirmação em segundos', Icon: QrCode },
-                  { v: 'CARTAO', label: 'Cartão de crédito', desc: 'Em até 12x', Icon: CreditCard },
+                  { v: 'CARTAO', label: 'Cartão de crédito', desc: `Em até ${maxParcelas}x`, Icon: CreditCard },
                 ].map(({ v, label, desc, Icon }) => (
                   <button
                     key={v}
@@ -260,32 +324,27 @@ export default function Checkout() {
                   </button>
                 ))}
               </div>
+              )}
 
-              {metodo === 'CARTAO' && (
-                <div className="grid gap-4 sm:grid-cols-6">
-                  <Campo id="numero" label="Número do cartão" className="sm:col-span-6" inputMode="numeric" autoComplete="cc-number" placeholder="0000 0000 0000 0000" value={cartao.numero} onChange={set(setCartao, 'numero', maskCartao)} erro={erros.numero} />
-                  <Campo id="nome_cartao" label="Nome impresso no cartão" className="sm:col-span-6" autoComplete="cc-name" value={cartao.nome} onChange={set(setCartao, 'nome')} erro={erros.nome_cartao} />
-                  <Campo id="validade" label="Validade" className="sm:col-span-3" inputMode="numeric" autoComplete="cc-exp" placeholder="MM/AA" value={cartao.validade}
-                    onChange={set(setCartao, 'validade', (v) => apenasDigitos(v).slice(0, 4).replace(/(\d{2})(\d)/, '$1/$2'))} erro={erros.validade || erros.mes} />
-                  <Campo id="cvv" label="CVV" className="sm:col-span-3" inputMode="numeric" autoComplete="cc-csc" placeholder="000" value={cartao.cvv}
-                    onChange={set(setCartao, 'cvv', (v) => apenasDigitos(v).slice(0, 4))} erro={erros.cvv} />
-                  <Campo id="cep" label="CEP do titular" className="sm:col-span-3" inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" value={endereco.cep} onChange={set(setEndereco, 'cep', maskCEP)} erro={erros.cep} />
-                  <Campo id="numero_endereco" label="Nº do endereço" className="sm:col-span-3" value={endereco.numero_endereco} onChange={set(setEndereco, 'numero_endereco')} erro={erros.numero_endereco} />
-                  <div className="space-y-1.5 sm:col-span-6">
-                    <Label>Parcelas</Label>
-                    <Select value={String(parcelas)} onValueChange={(v) => setParcelas(Number(v))}>
-                      <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {opcoes.map((o) => (
-                          <SelectItem key={o.parcelas} value={String(o.parcelas)}>
-                            {o.parcelas}x de {formatarBRL(o.valor_parcela)}
-                            {o.parcelas > 1 && ` (total ${formatarBRL(o.valor_total)}${o.com_juros ? ', com juros' : ''})`}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
+              {!gratuita && metodo === 'CARTAO' && (
+                <CamposCartao cartao={cartao} endereco={endereco} setCartao={setCartao} setEndereco={setEndereco} alterar={set} erros={erros}>
+                  {maxParcelas > 1 && (
+                    <div className="space-y-1.5 sm:col-span-6">
+                      <Label>Parcelas</Label>
+                      <Select value={String(parcelas)} onValueChange={(v) => setParcelas(Number(v))}>
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {opcoes.map((o) => (
+                            <SelectItem key={o.parcelas} value={String(o.parcelas)}>
+                              {o.parcelas}x de {formatarBRL(o.valor_parcela)}
+                              {o.parcelas > 1 && ` (total ${formatarBRL(o.valor_total)}${o.com_juros ? ', com juros' : ''})`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </CamposCartao>
               )}
 
               <div className="space-y-1.5">
@@ -317,6 +376,8 @@ export default function Checkout() {
                 <Lock className="mr-2 h-4 w-4" />
                 {finalizar.isPending
                   ? 'Processando...'
+                  : gratuita
+                  ? 'Confirmar matrícula'
                   : metodo === 'PIX'
                   ? 'Gerar PIX'
                   : 'Pagar com cartão'}
@@ -328,7 +389,7 @@ export default function Checkout() {
           </Card>
         </form>
 
-        <Resumo turma={turma} preco={precoAtual} parcelas={parcelas} metodo={metodo} />
+        <Resumo turma={turma} preco={precoAtual} parcelas={parcelas} metodo={metodoEfetivo} />
       </div>
     </div>
   )

@@ -3,7 +3,11 @@
 
 {% include 'notifications/_turma.txt' %}
 
-Pagamento: {{ metodo }}{% if parcelas > 1 %} em {{ parcelas }}x de R$ {{ valor_parcela }}{% endif %} — total R$ {{ valor_total }}.
+Matrícula: {{ metodo }}{% if parcelas > 1 %} em {{ parcelas }}x de R$ {{ valor_parcela }}{% endif %} — total R$ {{ valor_total }}.
+
+{% include 'notifications/_mensalidades.txt' %}
+No portal do aluno você consulta seus dados, suas matrículas e paga as mensalidades por PIX, boleto ou cartão. Entre com o seu CPF e a senha que criou na matrícula:
+{{ portal_url }}
 
 Guarde este email como comprovante. Qualquer dúvida, fale com a secretaria pelos contatos abaixo.
 Seja muito bem-vindo(a)!

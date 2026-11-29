@@ -3,7 +3,10 @@
 <h2 style="margin-top:0; color:#1f3a5f;">Matrícula confirmada!</h2>
 <p>Olá, <strong>{{ nome }}</strong>! Recebemos o seu pagamento e a sua matrícula está confirmada.</p>
 {% include 'notifications/_turma.html' %}
-<p style="font-size:14px;">Pagamento: {{ metodo }}{% if parcelas > 1 %} em {{ parcelas }}x de R$ {{ valor_parcela }}{% endif %} — total R$ {{ valor_total }}.</p>
+<p style="font-size:14px;">Matrícula: {{ metodo }}{% if parcelas > 1 %} em {{ parcelas }}x de R$ {{ valor_parcela }}{% endif %} — total R$ {{ valor_total }}.</p>
+{% include 'notifications/_mensalidades.html' %}
+<p>No <strong>portal do aluno</strong> você consulta seus dados, suas matrículas e paga as mensalidades por PIX, boleto ou cartão. Entre com o seu CPF e a senha que criou na matrícula.</p>
+<p style="text-align:center; margin:24px 0;"><a href="{{ portal_url }}" style="background-color:#1f3a5f; color:#ffffff; text-decoration:none; padding:12px 28px; border-radius:6px; font-weight:bold; display:inline-block;">Acessar o portal do aluno</a></p>
 <p>Guarde este email como comprovante. Qualquer dúvida, fale com a secretaria pelos contatos abaixo.</p>
 <p>Seja muito bem-vindo(a)!</p>
 {% endblock %}

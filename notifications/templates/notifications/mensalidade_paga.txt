@@ -1,0 +1,12 @@
+{% extends 'notifications/base.txt' %}
+{% block conteudo %}Olá, {{ nome }}! Recebemos o pagamento da sua mensalidade de {{ produto }} (turma {{ turma }}).
+
+Mensalidade: {{ numero }} de {{ total_mensalidades }}
+Valor: R$ {{ valor }}
+Vencimento: {{ vencimento|date:"d/m/Y" }}
+{% if pago_com %}Pago com: {{ pago_com }}
+{% endif %}Pago em: {{ paga_em|date:"d/m/Y H:i" }}
+
+Guarde este email como comprovante. As demais mensalidades estão no portal do aluno:
+{{ portal_url }}
+{% endblock %}

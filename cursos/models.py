@@ -1,11 +1,23 @@
-"""Catálogo: Cursos, Formações, Aulas, Turmas e Professores.
+"""Catálogo: Cursos, Formações, Aulas e Turmas.
 
-- Aula: a menor unidade (só o nome). Pertence a um Curso OU a um Módulo.
-- Curso: N aulas ordenadas. Vendido avulso.
-- Formação: N Módulos ordenados; cada Módulo tem N aulas ordenadas.
-- Turma: oferta de um Curso OU de uma Formação (exatamente um dos dois), com
-  datas, vagas, horários e professores próprios.
+- Curso: N aulas ordenadas e um professor (membro da equipe). Vendido avulso.
+- Formação: N cursos ordenados (os "módulos"); um curso pode estar em várias
+  formações e continua à venda avulso.
+- Aula: a menor unidade (só o nome), sempre de um curso.
+- Turma: oferta de um Curso OU de uma Formação, com datas, vagas e horários.
+  A turma da formação aponta para as turmas dos cursos (módulos) que a compõem:
+  o aluno da formação ocupa vaga em todas elas, disputando com o aluno avulso.
+
+Matrícula aberta = existe turma vigente (publicada, antes do início, com vaga).
+Sem turma vigente o curso publicado aparece no site sem preço e sem matrícula.
+
+Pagamento: toda turma cobra a taxa de matrícula (pode ser 0); a de formação
+também cobra mensalidades, uma por mês de aula a partir do 2º mês. O valor vem
+da turma ou, em branco, do padrão do curso/formação.
 """
+import calendar
+from datetime import date
+
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -20,25 +32,6 @@ def _slug_unico(instancia, origem):
         slug = f'{base}-{n}'
         n += 1
     return slug
-
-
-class Professor(models.Model):
-    """Professor exibido no site (sem conta de acesso)."""
-
-    nome = models.CharField('nome', max_length=150)
-    titulacao = models.CharField('titulação', max_length=150, blank=True)
-    bio = models.TextField('bio', blank=True)
-    foto = models.ImageField('foto', upload_to='professores/', null=True, blank=True)
-    exibir_na_home = models.BooleanField('exibir na home', default=False)
-    ordem = models.PositiveIntegerField('ordem', default=0)
-
-    class Meta:
-        verbose_name = 'professor'
-        verbose_name_plural = 'professores'
-        ordering = ['ordem', 'nome']
-
-    def __str__(self):
-        return self.nome
 
 
 class ProdutoBase(models.Model):
@@ -57,7 +50,12 @@ class ProdutoBase(models.Model):
     carga_horaria = models.PositiveIntegerField('carga horária (horas)', default=0)
     publicado = models.BooleanField(
         'publicado', default=True,
-        help_text='Desmarque para esconder do site mesmo com turmas abertas.',
+        help_text='Desmarcado, some de todo o site (inclusive da grade das formações). '
+                  'A matrícula abre sozinha quando houver uma turma vigente.',
+    )
+    valor_matricula_padrao = models.DecimalField(
+        'taxa de matrícula (padrão)', max_digits=10, decimal_places=2, default=0,
+        help_text='Usada nas turmas que deixarem o valor em branco. Pode ser 0.',
     )
 
     class Meta:
@@ -74,51 +72,62 @@ class ProdutoBase(models.Model):
 
 
 class Curso(ProdutoBase):
+    professor = models.ForeignKey(
+        'cms.MembroEquipe', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='cursos', verbose_name='professor',
+    )
+
     class Meta(ProdutoBase.Meta):
         verbose_name = 'curso'
         verbose_name_plural = 'cursos'
 
 
 class Formacao(ProdutoBase):
+    valor_mensalidade_padrao = models.DecimalField(
+        'mensalidade (padrão)', max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text='Usada nas turmas que deixarem o valor em branco.',
+    )
+    cursos = models.ManyToManyField(
+        Curso, through='ModuloFormacao', related_name='formacoes', verbose_name='módulos',
+    )
+
     class Meta(ProdutoBase.Meta):
         verbose_name = 'formação'
         verbose_name_plural = 'formações'
 
-    def qtd_aulas(self):
-        return Aula.objects.filter(modulo__formacao=self).count()
+    def modulos_publicados(self):
+        """Módulos visíveis no site (cursos despublicados somem da grade)."""
+        return self.modulos.filter(curso__publicado=True).select_related(
+            'curso', 'curso__professor')
 
 
-class Modulo(models.Model):
+class ModuloFormacao(models.Model):
+    """Um curso como módulo de uma formação, na ordem da grade."""
+
     formacao = models.ForeignKey(
         Formacao, on_delete=models.CASCADE, related_name='modulos', verbose_name='formação'
     )
-    nome = models.CharField('nome', max_length=150)
+    curso = models.ForeignKey(
+        Curso, on_delete=models.PROTECT, related_name='modulos_em', verbose_name='curso'
+    )
     ordem = models.PositiveIntegerField('ordem', default=1)
 
     class Meta:
         verbose_name = 'módulo'
-        verbose_name_plural = 'módulos'
-        ordering = ['formacao', 'ordem']
+        verbose_name_plural = 'módulos (cursos da formação)'
+        ordering = ['formacao', 'ordem', 'id']
         constraints = [
-            models.UniqueConstraint(
-                fields=['formacao', 'ordem'], name='modulo_ordem_unica_por_formacao'
-            ),
+            models.UniqueConstraint(fields=['formacao', 'curso'],
+                                    name='curso_uma_vez_por_formacao'),
         ]
 
     def __str__(self):
-        return f'{self.formacao} — {self.ordem}. {self.nome}'
+        return f'{self.formacao} — {self.ordem}. {self.curso}'
 
 
 class Aula(models.Model):
-    """Aula de um Curso OU de um Módulo de formação."""
-
     curso = models.ForeignKey(
-        Curso, on_delete=models.CASCADE, null=True, blank=True,
-        related_name='aulas', verbose_name='curso',
-    )
-    modulo = models.ForeignKey(
-        Modulo, on_delete=models.CASCADE, null=True, blank=True,
-        related_name='aulas', verbose_name='módulo',
+        Curso, on_delete=models.CASCADE, related_name='aulas', verbose_name='curso'
     )
     nome = models.CharField('nome', max_length=200)
     ordem = models.PositiveIntegerField('ordem', default=1)
@@ -127,23 +136,34 @@ class Aula(models.Model):
         verbose_name = 'aula'
         verbose_name_plural = 'aulas'
         ordering = ['ordem', 'id']
-        constraints = [
-            models.CheckConstraint(
-                name='aula_curso_xor_modulo',
-                condition=(
-                    models.Q(curso__isnull=False, modulo__isnull=True)
-                    | models.Q(curso__isnull=True, modulo__isnull=False)
-                ),
-            ),
-        ]
 
     def __str__(self):
         return self.nome
 
 
+def meses_de_mensalidade(inicio, fim):
+    """Mensalidades de uma turma: uma por mês de aula, sem o 1º mês.
+
+    Ex.: fev/2027 a dez/2027 → 10 (mar a dez); início e fim no mesmo mês → 0.
+    """
+    return max((fim.year - inicio.year) * 12 + (fim.month - inicio.month), 0)
+
+
+def somar_meses(dia, meses):
+    """Mesmo dia ``meses`` depois; dia 31 vira o último dia do mês, se preciso."""
+    total = dia.month - 1 + meses
+    ano, mes = dia.year + total // 12, total % 12 + 1
+    return date(ano, mes, min(dia.day, calendar.monthrange(ano, mes)[1]))
+
+
+def vencimento_mensalidade(inicio, numero, dia):
+    """Vencimento da mensalidade ``numero`` (1 = 2º mês de aula), no ``dia`` do mês."""
+    base = somar_meses(date(inicio.year, inicio.month, 1), numero)
+    return base.replace(day=min(dia, calendar.monthrange(base.year, base.month)[1]))
+
+
 class Turma(models.Model):
-    """Oferta de um Curso OU de uma Formação, com datas, vagas, horários e
-    professores próprios."""
+    """Oferta de um Curso OU de uma Formação, com datas, vagas e horários."""
 
     class Status(models.TextChoices):
         RASCUNHO = 'RASCUNHO', 'Rascunho (não aparece no site)'
@@ -162,12 +182,22 @@ class Turma(models.Model):
     status = models.CharField(
         'status', max_length=12, choices=Status.choices, default=Status.RASCUNHO
     )
-    preco = models.DecimalField('preço à vista (R$)', max_digits=10, decimal_places=2)
+    valor_matricula = models.DecimalField(
+        'taxa de matrícula (R$)', max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text='Em branco = valor padrão do curso/formação.',
+    )
+    valor_mensalidade = models.DecimalField(
+        'mensalidade (R$)', max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text='Só formação. Em branco = valor padrão da formação.',
+    )
     data_inicio = models.DateField('data de início', null=True, blank=True)
     data_fim = models.DateField('data de fim', null=True, blank=True)
     vagas = models.PositiveIntegerField('vagas', null=True, blank=True)
-    professores = models.ManyToManyField(
-        Professor, blank=True, related_name='turmas', verbose_name='professores'
+    turmas_modulos = models.ManyToManyField(
+        'self', symmetrical=False, blank=True, related_name='turmas_formacao',
+        verbose_name='turmas dos módulos',
+        help_text='Só formação: as turmas dos cursos (módulos) em que o aluno da formação '
+                  'estuda. Ele ocupa uma vaga em cada uma.',
     )
 
     class Meta:
@@ -204,15 +234,50 @@ class Turma(models.Model):
     def fim(self):
         return self.data_fim
 
+    # ------------------------------------------------------------- cobrança
+    @property
+    def valor_matricula_efetivo(self):
+        if self.valor_matricula is not None:
+            return self.valor_matricula
+        return self.produto.valor_matricula_padrao
+
+    @property
+    def valor_mensalidade_efetivo(self):
+        if not self.is_formacao:
+            return None
+        if self.valor_mensalidade is not None:
+            return self.valor_mensalidade
+        return self.formacao.valor_mensalidade_padrao
+
+    @property
+    def qtd_mensalidades(self):
+        if not (self.is_formacao and self.data_inicio and self.data_fim):
+            return 0
+        return meses_de_mensalidade(self.data_inicio, self.data_fim)
+
+    def precos_configurados(self):
+        """Tem os valores que vai cobrar? Sem isso não vende."""
+        if self.valor_matricula_efetivo is None:
+            return False
+        return not (self.qtd_mensalidades and self.valor_mensalidade_efetivo is None)
+
     # ----------------------------------------------------------------- vagas
     def vagas_ocupadas(self, agora=None):
         """Vagas ocupadas por matrículas confirmadas ou reservas de pagamento
-        ainda válidas."""
+        ainda válidas (de alunos avulsos e de formações)."""
         from matriculas.models import Vaga
         return Vaga.objects.ocupando(agora).filter(turma=self).count()
 
-    def vagas_disponiveis(self, agora=None):
+    def vagas_proprias(self, agora=None):
         return max((self.vagas or 0) - self.vagas_ocupadas(agora), 0)
+
+    def vagas_disponiveis(self, agora=None):
+        """Formação: limitada também pela turma de módulo mais cheia."""
+        livres = self.vagas_proprias(agora)
+        if self.is_formacao:
+            for t in self.turmas_modulos.all():
+                livres = min(livres, t.vagas_proprias(agora))
+        return livres
 
     # ------------------------------------------------------- disponibilidade
     def dentro_do_prazo(self, hoje=None):
@@ -227,6 +292,7 @@ class Turma(models.Model):
             self.status == self.Status.PUBLICADA
             and self.produto.publicado
             and self.dentro_do_prazo(timezone.localdate(agora))
+            and self.precos_configurados()
             and self.vagas_disponiveis(agora) > 0
         )
 
@@ -245,6 +311,9 @@ class Turma(models.Model):
             raise ValidationError(erros)
         if self.data_fim < self.data_inicio:
             raise ValidationError({'data_fim': 'A data de fim não pode ser anterior ao início.'})
+        if self.qtd_mensalidades and self.valor_mensalidade_efetivo is None:
+            raise ValidationError({'valor_mensalidade': 'Informe a mensalidade (a formação não '
+                                                        'tem valor padrão).'})
 
 
 class HorarioAula(models.Model):

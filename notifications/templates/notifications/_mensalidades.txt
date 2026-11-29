@@ -1,0 +1,3 @@
+{% if mensalidades %}Mensalidades:
+{% for x in mensalidades %}- {{ x.numero }}ª: R$ {{ x.valor }} — {% if x.paga %}paga{% else %}vence em {{ x.vencimento|date:"d/m/Y" }}{% endif %}
+{% endfor %}{% endif %}

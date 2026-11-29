@@ -6,7 +6,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Spinner, ErrorState } from '@/components/common/StateComponents'
 import CopyButton from '@/components/matricula/CopyButton'
 import { useStatusMatricula } from '@/hooks/useCheckout'
-import { formatarBRL, periodoLabel, tipoLabel } from '@/lib/format'
+import { formatarBRL, formatarData, periodoLabel, tipoLabel } from '@/lib/format'
 import { CONTATO } from '@/lib/config'
 
 const container = 'mx-auto max-w-xl px-4 py-12 sm:px-6'
@@ -61,11 +61,32 @@ function Confirmada({ m }) {
         <p>Turma {m.turma.codigo} · {periodoLabel(m.turma.inicio, m.turma.fim)}</p>
         <p>Local: {CONTATO.endereco}</p>
         <p className="mt-2 text-muted-foreground">
-          Pagamento: {m.metodo === 'PIX' ? 'PIX' : 'Cartão'}
+          Matrícula: {Number(m.valor_total) === 0 ? 'gratuita' : m.metodo === 'PIX' ? 'PIX' : 'Cartão'}
           {m.parcelas > 1 ? ` em ${m.parcelas}x de ${formatarBRL(m.valor_parcela)}` : ''} — {formatarBRL(m.valor_total)}
         </p>
       </div>
-      <Button asChild variant="outline"><Link to="/">Voltar ao início</Link></Button>
+      {m.mensalidades?.length > 0 && (
+        <div className="rounded-lg border p-4 text-left text-sm">
+          <p className="mb-2 font-semibold">Suas mensalidades</p>
+          <ul className="space-y-1">
+            {m.mensalidades.map((x) => (
+              <li key={x.numero} className="flex justify-between gap-4">
+                <span>{x.numero}ª · {formatarBRL(x.valor)}</span>
+                <span className="text-muted-foreground">
+                  {x.status === 'PAGA' ? 'Paga' : `Vence em ${formatarData(x.vencimento)}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-muted-foreground">
+            Pague pelo portal do aluno com PIX, boleto ou cartão. Avisaremos por email antes de cada vencimento.
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button asChild><Link to="/portal">Acessar o portal do aluno</Link></Button>
+        <Button asChild variant="outline"><Link to="/">Voltar ao início</Link></Button>
+      </div>
     </div>
   )
 }

@@ -1,28 +1,19 @@
-from django.contrib import admin
-from django.urls import reverse
-from django.utils.html import format_html
+from django import forms
+from django.contrib import admin, messages
+from django.utils.html import format_html_join
 
 from .models import (
     Aula,
     Curso,
     Formacao,
     HorarioAula,
-    Modulo,
-    Professor,
+    ModuloFormacao,
+    Turma,
     TurmaCurso,
     TurmaFormacao,
 )
 
-
-@admin.register(Professor)
-class ProfessorAdmin(admin.ModelAdmin):
-    list_display = ('nome', 'titulacao', 'exibir_na_home', 'ordem')
-    list_editable = ('exibir_na_home', 'ordem')
-    list_filter = ('exibir_na_home',)
-    search_fields = ('nome', 'titulacao', 'bio')
-
-
-PRODUTO_FIELDS = ('nome', 'slug', 'resumo', 'descricao', 'carga_horaria', 'imagem', 'publicado')
+DADOS_PRODUTO = ('nome', 'slug', 'resumo', 'descricao', 'carga_horaria', 'imagem', 'publicado')
 
 
 class AulaInline(admin.TabularInline):
@@ -31,72 +22,68 @@ class AulaInline(admin.TabularInline):
     fields = ('ordem', 'nome')
 
 
-class AulaCursoInline(AulaInline):
-    fk_name = 'curso'
-    exclude = ('modulo',)
-
-
-class AulaModuloInline(AulaInline):
-    fk_name = 'modulo'
-    exclude = ('curso',)
+class TurmasDoProdutoMixin:
+    @admin.display(description='matrícula aberta?', boolean=True)
+    def matricula_aberta(self, obj):
+        return any(t.disponivel() for t in obj.turmas.filter(status=Turma.Status.PUBLICADA))
 
 
 @admin.register(Curso)
-class CursoAdmin(admin.ModelAdmin):
-    list_display = ('nome', 'carga_horaria', 'qtd_aulas', 'publicado')
-    list_filter = ('publicado',)
+class CursoAdmin(TurmasDoProdutoMixin, admin.ModelAdmin):
+    list_display = ('nome', 'professor', 'qtd_aulas', 'valor_matricula_padrao', 'publicado',
+                    'matricula_aberta')
+    list_filter = ('publicado', 'professor', 'formacoes')
     list_editable = ('publicado',)
     search_fields = ('nome', 'resumo', 'descricao')
     prepopulated_fields = {'slug': ('nome',)}
-    fields = PRODUTO_FIELDS
-    inlines = (AulaCursoInline,)
+    autocomplete_fields = ('professor',)
+    readonly_fields = ('formacoes_col',)
+    inlines = (AulaInline,)
+    fieldsets = (
+        (None, {'fields': DADOS_PRODUTO + ('professor', 'formacoes_col')}),
+        ('Pagamento', {'fields': ('valor_matricula_padrao',)}),
+    )
 
     @admin.display(description='aulas')
     def qtd_aulas(self, obj):
         return obj.aulas.count()
 
+    @admin.display(description='módulo das formações')
+    def formacoes_col(self, obj):
+        nomes = [f.nome for f in obj.formacoes.all()] if obj.pk else []
+        return ', '.join(nomes) or '—'
+
 
 class ModuloInline(admin.TabularInline):
-    model = Modulo
+    model = ModuloFormacao
     extra = 1
-    fields = ('ordem', 'nome', 'aulas_do_modulo')
-    readonly_fields = ('aulas_do_modulo',)
-
-    @admin.display(description='aulas')
-    def aulas_do_modulo(self, obj):
-        if not obj.pk:
-            return 'Salve para adicionar aulas.'
-        nomes = [a.nome for a in obj.aulas.all()]
-        link = reverse('admin:cursos_modulo_change', args=[obj.pk])
-        return format_html('{} — <a href="{}">editar aulas</a>', ', '.join(nomes) or 'nenhuma', link)
+    fields = ('ordem', 'curso')
+    autocomplete_fields = ('curso',)
+    verbose_name = 'módulo'
+    verbose_name_plural = 'módulos (cursos da formação, em ordem)'
 
 
 @admin.register(Formacao)
-class FormacaoAdmin(admin.ModelAdmin):
-    list_display = ('nome', 'qtd_modulos', 'carga_horaria', 'publicado')
+class FormacaoAdmin(TurmasDoProdutoMixin, admin.ModelAdmin):
+    list_display = ('nome', 'qtd_modulos', 'valor_matricula_padrao', 'valor_mensalidade_padrao',
+                    'publicado', 'matricula_aberta')
     list_filter = ('publicado',)
     list_editable = ('publicado',)
     search_fields = ('nome', 'resumo', 'descricao')
     prepopulated_fields = {'slug': ('nome',)}
-    fields = PRODUTO_FIELDS
     inlines = (ModuloInline,)
+    fieldsets = (
+        (None, {'fields': DADOS_PRODUTO}),
+        ('Pagamento', {
+            'description': 'Padrão das turmas desta formação (cada turma pode ter o seu). '
+                           'Mensalidades: uma por mês de aula, a partir do 2º mês.',
+            'fields': ('valor_matricula_padrao', 'valor_mensalidade_padrao'),
+        }),
+    )
 
     @admin.display(description='módulos')
     def qtd_modulos(self, obj):
         return obj.modulos.count()
-
-
-@admin.register(Modulo)
-class ModuloAdmin(admin.ModelAdmin):
-    list_display = ('formacao', 'ordem', 'nome')
-    list_filter = ('formacao',)
-    search_fields = ('nome', 'formacao__nome')
-    fields = ('formacao', 'ordem', 'nome')
-    inlines = (AulaModuloInline,)
-
-    def get_model_perms(self, request):
-        # Editado a partir da Formação; não aparece solto no menu.
-        return {}
 
 
 # ---------------------------------------------------------------- Turmas
@@ -108,18 +95,14 @@ class HorarioAulaInline(admin.TabularInline):
 
 
 class TurmaAdminBase(admin.ModelAdmin):
-    """Telas de turma de curso e de formação: mesmos campos, muda o produto."""
+    """Telas de turma de curso e de formação."""
 
     produto = None  # 'curso' ou 'formacao'
-    list_filter = ('status',)
-    filter_horizontal = ('professores',)
     inlines = (HorarioAulaInline,)
 
     def get_list_display(self, request):
-        return (
-            self.produto, 'codigo', 'status', 'data_inicio', 'data_fim', 'preco',
-            'vagas', 'vagas_col', 'no_site',
-        )
+        return (self.produto, 'codigo', 'status', 'data_inicio', 'data_fim', 'valores_col',
+                'vagas', 'vagas_col', 'no_site')
 
     def get_list_filter(self, request):
         return ('status', self.produto)
@@ -129,12 +112,6 @@ class TurmaAdminBase(admin.ModelAdmin):
 
     def get_autocomplete_fields(self, request):
         return (self.produto,)
-
-    def get_fields(self, request, obj=None):
-        return (
-            self.produto, 'codigo', 'status', 'preco', ('data_inicio', 'data_fim'),
-            'vagas', 'professores',
-        )
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
@@ -146,16 +123,98 @@ class TurmaAdminBase(admin.ModelAdmin):
     def vagas_col(self, obj):
         return obj.vagas_disponiveis()
 
-    @admin.display(description='no site?', boolean=True)
+    @admin.display(description='matrícula aberta?', boolean=True)
     def no_site(self, obj):
         return obj.disponivel()
+
+    @admin.display(description='valores')
+    def valores_col(self, obj):
+        partes = [f'Matr. R$ {obj.valor_matricula_efetivo}']
+        if obj.qtd_mensalidades:
+            partes.append(f'{obj.qtd_mensalidades}× R$ {obj.valor_mensalidade_efetivo or "—"}')
+        return ' + '.join(partes)
 
 
 @admin.register(TurmaCurso)
 class TurmaCursoAdmin(TurmaAdminBase):
     produto = 'curso'
+    readonly_fields = ('formacoes_col',)
+    fieldsets = (
+        (None, {'fields': ('curso', 'codigo', 'status', ('data_inicio', 'data_fim'), 'vagas',
+                           'formacoes_col')}),
+        ('Valores', {'fields': ('valor_matricula',)}),
+    )
+
+    @admin.display(description='também é módulo das turmas')
+    def formacoes_col(self, obj):
+        turmas = list(obj.turmas_formacao.all()) if obj and obj.pk else []
+        if not turmas:
+            return 'Nenhuma (vincule na turma da formação).'
+        return format_html_join(', ', '{}', ((str(t),) for t in turmas))
+
+
+class TurmaFormacaoForm(forms.ModelForm):
+    class Meta:
+        model = TurmaFormacao
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        campo = self.fields.get('turmas_modulos')
+        if campo is not None:
+            qs = Turma.objects.filter(curso__isnull=False).select_related('curso')
+            formacao = getattr(self.instance, 'formacao', None) if self.instance.pk else None
+            if formacao is not None:
+                qs = qs.filter(curso__in=formacao.cursos.all())
+            campo.queryset = qs.order_by('data_inicio', 'curso__nome')
+
+    def clean(self):
+        dados = super().clean()
+        formacao, turmas = dados.get('formacao'), dados.get('turmas_modulos')
+        if formacao and turmas:
+            cursos = set(formacao.cursos.values_list('pk', flat=True))
+            fora = [str(t) for t in turmas if t.curso_id not in cursos]
+            if fora:
+                self.add_error('turmas_modulos', 'Não são módulos desta formação: '
+                               + ', '.join(fora))
+        return dados
 
 
 @admin.register(TurmaFormacao)
 class TurmaFormacaoAdmin(TurmaAdminBase):
     produto = 'formacao'
+    form = TurmaFormacaoForm
+    filter_horizontal = ('turmas_modulos',)
+    readonly_fields = ('mensalidades_col',)
+    fieldsets = (
+        (None, {'fields': ('formacao', 'codigo', 'status', ('data_inicio', 'data_fim'), 'vagas')}),
+        ('Valores', {
+            'description': 'Em branco = valor padrão da formação. Mensalidades: uma por mês de '
+                           'aula a partir do 2º mês, vencendo no dia configurado em '
+                           '"Configuração de pagamento".',
+            'fields': ('valor_matricula', 'valor_mensalidade', 'mensalidades_col'),
+        }),
+        ('Módulos', {
+            'description': 'Turmas dos cursos desta formação. O aluno da formação ocupa uma vaga '
+                           'em cada; se alguma lotar, a formação deixa de aceitar matrícula. '
+                           'Salve a formação escolhida antes para ver só os cursos dela.',
+            'fields': ('turmas_modulos',),
+        }),
+    )
+
+    @admin.display(description='mensalidades')
+    def mensalidades_col(self, obj):
+        if obj is None or not obj.pk:
+            return 'Calculadas pelas datas ao salvar.'
+        valor = obj.valor_mensalidade_efetivo
+        return f'{obj.qtd_mensalidades} × R$ {valor}' if valor is not None else \
+            f'{obj.qtd_mensalidades} (informe o valor)'
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        # Turmas de módulo incluídas/removidas: acerta as vagas de quem já se matriculou.
+        from matriculas.services import sincronizar_vagas_formacao
+        lotadas = sincronizar_vagas_formacao(form.instance)
+        for t in lotadas:
+            self.message_user(request, f'Atenção: a turma {t} passou do limite de vagas com os '
+                                       'alunos desta formação.', level=messages.WARNING)

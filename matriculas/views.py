@@ -6,9 +6,15 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+import hmac
+
+from django.conf import settings
+from rest_framework.exceptions import ValidationError
+
 from cursos.models import Turma
 
-from .models import Matricula
+from .models import Aluno, Matricula
+from .portal_auth import AlunoAuthentication, entrar
 from .serializers import CheckoutSerializer, MatriculaStatusSerializer, SimularPrecoSerializer
 from .services import (
     PagamentoIndisponivel,
@@ -16,8 +22,10 @@ from .services import (
     calcular_preco,
     iniciar_matricula,
     opcoes_parcelamento,
+    preparar_aluno,
     processar_webhook,
     resolver_cupom,
+    rotina_diaria,
     webhook_autentico,
 )
 
@@ -51,23 +59,41 @@ class SimularPrecoView(APIView):
             'cupom': cupom.codigo if cupom else None,
             'valor_a_vista': p['valor_a_vista'],
             'parcelamento': opcoes_parcelamento(p['valor_a_vista']),
+            'mensalidade': p['mensalidade'],
         })
 
 
 class CheckoutView(APIView):
-    """Inicia a matrícula e o pagamento (PIX ou cartão)."""
+    """Inicia a matrícula e o pagamento (PIX ou cartão).
 
+    Aluno novo cria a senha aqui e já sai logado no portal; quem já tem
+    cadastro precisa estar logado.
+    """
+
+    authentication_classes = (AlunoAuthentication,)
     permission_classes = (AllowAny,)
     throttle_classes = (ScopedRateThrottle,)
     throttle_scope = 'checkout'  # freia testes de cartão em massa
 
     def post(self, request):
-        s = CheckoutSerializer(data=request.data)
+        logado = request.user if isinstance(request.user, Aluno) else None
+        s = CheckoutSerializer(data=request.data, context={'aluno': logado})
         s.is_valid(raise_exception=True)
         d = s.validated_data
+        # Valida turma e cupom antes de criar o cadastro do aluno.
+        turma = Turma.objects.filter(pk=d['turma']).first()
+        if turma is None:
+            raise NotFound('Turma não encontrada.')
+        if not turma.disponivel():
+            raise ValidationError({'turma': 'Esta turma não está mais disponível para matrícula.'})
+        resolver_cupom(d['codigo_cupom'], turma)
+        aluno = preparar_aluno(
+            dados=dict(d.get('aluno') or {}), senha=d.get('senha'), aluno_logado=logado)
+        if logado is None:
+            entrar(request, aluno)
         try:
             matricula = iniciar_matricula(
-                turma_id=d['turma'], aluno=dict(d['aluno']), metodo=d['metodo'],
+                turma_id=d['turma'], aluno=aluno, metodo=d['metodo'],
                 parcelas=d['parcelas'], codigo_cupom=d['codigo_cupom'],
                 cartao=d.get('cartao'), endereco=d.get('endereco'), ip=ip_cliente(request),
             )
@@ -101,3 +127,17 @@ class AsaasWebhookView(APIView):
         if not webhook_autentico(request.headers):
             raise PermissionDenied('Webhook não autenticado.')
         return Response(processar_webhook(request.data))
+
+
+class RotinaDiariaView(APIView):
+    """Disparada uma vez por dia pelo agendador (Cloud Scheduler): lembretes de
+    vencimento, mensalidades em atraso e cobranças que faltaram no Asaas."""
+
+    permission_classes = (AllowAny,)
+
+    def post(self, request):
+        esperado = settings.TAREFAS_TOKEN
+        recebido = request.headers.get('Authorization', '').removeprefix('Bearer ').strip()
+        if not esperado or not hmac.compare_digest(recebido, esperado):
+            raise PermissionDenied('Token inválido.')
+        return Response(rotina_diaria())

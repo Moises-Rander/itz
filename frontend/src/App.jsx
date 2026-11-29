@@ -12,6 +12,13 @@ import Contato from '@/pages/Contato'
 import Checkout from '@/pages/Checkout'
 import StatusMatricula from '@/pages/StatusMatricula'
 import Termos from '@/pages/Termos'
+import Entrar from '@/pages/portal/Entrar'
+import EsqueciSenha from '@/pages/portal/EsqueciSenha'
+import RedefinirSenha from '@/pages/portal/RedefinirSenha'
+import PortalLayout from '@/pages/portal/PortalLayout'
+import Mensalidades from '@/pages/portal/Mensalidades'
+import MeusCursos from '@/pages/portal/MeusCursos'
+import MeusDados from '@/pages/portal/MeusDados'
 import NotFound from '@/pages/NotFound'
 import Seo from '@/components/common/Seo'
 
@@ -47,6 +54,14 @@ export default function App() {
             <Route path="/termos" element={<><Seo titulo="Termos de uso" /><Termos /></>} />
             <Route path="/matricula/status/:token" element={<><Seo titulo="Status da matrícula" noindex /><StatusMatricula /></>} />
             <Route path="/matricula/:turmaId" element={<><Seo titulo="Matrícula" noindex /><Checkout /></>} />
+            <Route path="/portal/entrar" element={<><Seo titulo="Portal do aluno" noindex /><Entrar /></>} />
+            <Route path="/portal/esqueci-senha" element={<><Seo titulo="Esqueci minha senha" noindex /><EsqueciSenha /></>} />
+            <Route path="/portal/redefinir-senha" element={<><Seo titulo="Definir senha" noindex /><RedefinirSenha /></>} />
+            <Route path="/portal" element={<><Seo titulo="Portal do aluno" noindex /><PortalLayout /></>}>
+              <Route index element={<Mensalidades />} />
+              <Route path="cursos" element={<MeusCursos />} />
+              <Route path="dados" element={<MeusDados />} />
+            </Route>
             <Route path="*" element={<><Seo titulo="Página não encontrada" noindex /><NotFound /></>} />
           </Route>
         </Routes>

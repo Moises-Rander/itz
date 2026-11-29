@@ -122,6 +122,8 @@ ASAAS_FAKE: "False"
 ASAAS_BASE_URL: "https://sandbox.asaas.com/api/v3"
 ASAAS_API_KEY: "$aact_..."
 ASAAS_WEBHOOK_TOKEN: "outra chave longa e aleatória"
+# Rotina diária das mensalidades (passo 9): o agendador manda este token.
+TAREFAS_TOKEN: "mais uma chave longa e aleatória"
 
 USE_S3: "True"
 AWS_ACCESS_KEY_ID: "..."
@@ -205,8 +207,8 @@ A partir daí, cada push na `main` monta a imagem, roda as migrações e publica
    - `NODE_VERSION` = `22`
    - `VITE_API_URL` = `https://api.itzait.com.br/api`
    - `VITE_CONTATO_EMAIL`, `VITE_CONTATO_TELEFONE`, `VITE_CONTATO_WHATSAPP`,
-     `VITE_CONTATO_INSTAGRAM`, `VITE_CONTATO_ENDERECO`, `VITE_CONTATO_MAPA_COORDS`,
-     `VITE_HERO_IMAGEM` (veja `frontend/.env.example`).
+     `VITE_CONTATO_INSTAGRAM`, `VITE_CONTATO_ENDERECO`, `VITE_CONTATO_MAPA_COORDS`
+     (veja `frontend/.env.example`).
      > O Vite grava essas variáveis no build: se mudar alguma, faça _Retry deployment_.
 4. _Custom domains_ → adicione `itzait.com.br` e `www.itzait.com.br`.
 
@@ -218,10 +220,27 @@ funcionarem ao recarregar a página. Cada push na `main` publica o frontend sozi
 1. Asaas (sandbox primeiro) → **Integrações → Webhooks** → _Adicionar_:
    - URL: `https://api.itzait.com.br/api/webhooks/asaas/`
    - Token de autenticação: o mesmo `ASAAS_WEBHOOK_TOKEN` do passo 6
-   - Eventos: `PAYMENT_CONFIRMED` e `PAYMENT_RECEIVED`
+   - Eventos: `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED` e `PAYMENT_OVERDUE`
+     (este último marca a mensalidade como vencida e avisa o reitor)
 2. Cadastre um curso de teste no Admin e faça uma matrícula com PIX e outra com
-   cartão (cartões de teste na documentação do Asaas).
-3. Deu certo? Troque para produção: `ASAAS_BASE_URL=https://api.asaas.com/v3` e a
+   cartão (cartões de teste na documentação do Asaas). Teste também um curso com
+   mensalidade: pague uma mensalidade pelo portal do aluno com PIX, boleto e cartão.
+3. **Rotina diária das mensalidades** (lembretes ao aluno, atrasos ao reitor e
+   cobranças que não foram criadas no Asaas). O servidor dorme quando ninguém usa,
+   então quem o acorda é o Cloud Scheduler, uma vez por dia:
+
+   ```bash
+   gcloud services enable cloudscheduler.googleapis.com
+   gcloud scheduler jobs create http itz-rotina-diaria \
+     --location us-central1 --schedule "0 8 * * *" --time-zone "America/Fortaleza" \
+     --uri "https://api.itzait.com.br/api/tarefas/rotina-diaria/" --http-method POST \
+     --headers "Authorization=Bearer <o mesmo TAREFAS_TOKEN do passo 6>"
+   ```
+
+   Teste na hora com `gcloud scheduler jobs run itz-rotina-diaria --location us-central1`
+   (a resposta, nos registros do Cloud Run, traz quantos lembretes e atrasos foram processados).
+   O plano gratuito cobre até 3 jobs.
+4. Deu certo? Troque para produção: `ASAAS_BASE_URL=https://api.asaas.com/v3` e a
    chave de produção (no serviço **e** no job), e repita o cadastro do webhook na
    conta de produção.
 
@@ -229,16 +248,26 @@ funcionarem ao recarregar a página. Cada push na `main` publica o frontend sozi
 
 Acesse `https://admin.itzait.com.br/` e cadastre, nesta ordem:
 
-1. **Professores** (marque _exibir na home_ para os destaques).
-2. **Cursos**: resumo, descrição, carga horária, imagem e as **aulas** (na própria tela).
-3. **Formações**: os mesmos dados do curso + os **módulos** (na própria tela) →
-   _editar aulas_ de cada módulo.
-4. **Turmas de curso** e **Turmas de formação**: datas, vagas, preço, professores e
-   horários. Status _Publicada_ para aparecer; a matrícula fica aberta até o dia de início.
-5. **Taxas de parcelamento** (acréscimo de 2x a 12x repassado ao aluno; sem linha = sem juros).
-6. **Conteúdo institucional** (`HERO`, `SOBRE`, `MISSAO`, `VISAO`, `VALORES`),
-   **Membros da equipe** e **Depoimentos**.
-7. Opcional: **Promoções** e **Cupons**.
+1. **Membros da equipe**: reitoria, secretaria e **professores** (cargo "Professor",
+   titulação, foto). Marque _exibir na home_ para os destaques de "Nossos professores".
+2. **Cursos**: resumo, descrição, carga horária, imagem, **professor**, **taxa de matrícula**
+   (pode ser 0) e as **aulas** (na própria tela). Cada curso pode ser vendido avulso e ser
+   módulo de uma ou mais formações.
+3. **Formações**: os mesmos dados + taxa de matrícula, **mensalidade** e os **módulos**
+   (escolha os cursos, na ordem da grade).
+4. **Turmas de curso** e **Turmas de formação**: datas, vagas, valores (em branco = padrão
+   do curso/formação) e horários. Status _Publicada_ para abrir a matrícula; ela fica aberta
+   até o dia de início, enquanto houver vaga. Sem turma vigente o curso aparece no site sem
+   preço, com "Matrículas fechadas".
+   - Na turma de formação, em _Módulos_, escolha as turmas dos cursos que a compõem: o aluno
+     da formação ocupa uma vaga em cada uma (disputando com o aluno avulso).
+   - Mensalidades da formação: uma por mês de aula a partir do 2º mês (turma de fev a dez = 10).
+5. **Configuração de pagamento**: dia de vencimento das mensalidades (padrão 10) e quantos dias
+   antes o aluno recebe o lembrete (padrão 3).
+6. **Taxas de parcelamento** da matrícula (acréscimo de 2x a 12x repassado ao aluno; sem linha =
+   sem juros). Mensalidade é sempre à vista.
+7. **Conteúdo institucional** (`HERO`, `SOBRE`, `MISSAO`, `VISAO`, `VALORES`) e **Depoimentos**.
+8. Opcional: **Promoções** e **Cupons** (valem só para a taxa de matrícula).
 
 ## 11. Checklist final
 
@@ -246,7 +275,11 @@ Acesse `https://admin.itzait.com.br/` e cadastre, nesta ordem:
 - [ ] Login no `/admin/` funciona sob HTTPS.
 - [ ] Matrícula com PIX (valor baixo): QR Code → pagamento → página confirma sozinha →
       emails "matrícula confirmada" (aluno) e "nova matrícula" (reitor).
-- [ ] Matrícula com cartão parcelado; depois _Cancelar e estornar_ no Admin e confira o estorno no Asaas.
+- [ ] Matrícula com cartão parcelado; depois _Cancelar_ no Admin e confira o estorno no Asaas.
+- [ ] Curso com mensalidade: depois da matrícula, `https://itzait.com.br/portal` mostra as
+      mensalidades; pague uma e confira o email de comprovante e o status _Paga_.
+- [ ] "Esqueci minha senha" no portal chega por email e o link funciona.
+- [ ] `gcloud scheduler jobs run itz-rotina-diaria ...` responde 200.
 - [ ] Emails chegam (não no spam) — SPF/DKIM ok.
 - [ ] Imagem enviada no Admin aparece no site (R2 + `cdn.itzait.com.br`).
 

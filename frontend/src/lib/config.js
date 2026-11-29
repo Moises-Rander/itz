@@ -1,6 +1,8 @@
 // Configuração centralizada — lê variáveis de ambiente (VITE_*) com fallbacks.
 // Facilita a atualização dos dados institucionais pelo cliente.
 
+import heroPadrao from '@/assets/hero-campus.webp'
+
 const env = import.meta.env
 
 export const API_URL = env.VITE_API_URL || 'http://localhost:8000/api'
@@ -23,9 +25,8 @@ export const whatsappLink = (mensagem = '') => {
 }
 
 export const HERO = {
-  imagem:
-    env.VITE_HERO_IMAGEM ||
-    'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1600&q=80',
+  // Imagem padrão; a cadastrada no Admin (seção HERO) tem prioridade.
+  imagem: heroPadrao,
   titulo: 'Instituto de Teologia Zait',
   subtitulo:
     'Formação teológica sólida, com excelência acadêmica e compromisso com a fé.',

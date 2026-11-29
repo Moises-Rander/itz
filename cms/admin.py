@@ -13,10 +13,10 @@ class ConteudoInstitucionalAdmin(admin.ModelAdmin):
 
 @admin.register(MembroEquipe)
 class MembroEquipeAdmin(admin.ModelAdmin):
-    list_display = ('nome', 'cargo', 'ordem', 'is_ativo')
-    list_filter = ('is_ativo',)
-    search_fields = ('nome', 'cargo', 'bio')
-    list_editable = ('ordem', 'is_ativo')
+    list_display = ('nome', 'cargo', 'titulacao', 'exibir_na_home', 'ordem', 'is_ativo')
+    list_filter = ('is_ativo', 'exibir_na_home', 'cargo')
+    search_fields = ('nome', 'cargo', 'titulacao', 'bio')
+    list_editable = ('exibir_na_home', 'ordem', 'is_ativo')
 
 
 @admin.register(Depoimento)

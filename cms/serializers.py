@@ -14,7 +14,7 @@ class ConteudoInstitucionalSerializer(serializers.ModelSerializer):
 class MembroEquipeSerializer(serializers.ModelSerializer):
     class Meta:
         model = MembroEquipe
-        fields = ('id', 'nome', 'cargo', 'bio', 'foto', 'ordem')
+        fields = ('id', 'nome', 'cargo', 'titulacao', 'bio', 'foto', 'ordem')
 
 
 class DepoimentoSerializer(serializers.ModelSerializer):

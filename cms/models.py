@@ -28,14 +28,24 @@ class ConteudoInstitucional(models.Model):
 
 
 class MembroEquipe(models.Model):
-    """Membro da equipe institucional (reitoria, secretaria, diretoria) exibido no site."""
+    """Membro da equipe (reitoria, secretaria, professores...) exibido no site.
+
+    Os professores dos cursos também são membros da equipe (Curso.professor).
+    """
 
     nome = models.CharField('nome', max_length=150)
-    cargo = models.CharField('cargo', max_length=120)
+    cargo = models.CharField('cargo', max_length=120, help_text='Ex.: Reitor, Professor.')
+    titulacao = models.CharField('titulação', max_length=150, blank=True,
+                                 help_text='Ex.: Mestre em Teologia.')
     bio = models.TextField('bio', blank=True)
     foto = models.ImageField('foto', upload_to='equipe/', null=True, blank=True)
+    exibir_na_home = models.BooleanField(
+        'exibir na home', default=False,
+        help_text='Aparece em "Nossos professores" na página inicial.',
+    )
     ordem = models.PositiveIntegerField('ordem', default=0)
-    is_ativo = models.BooleanField('ativo', default=True)
+    is_ativo = models.BooleanField('ativo', default=True,
+                                   help_text='Desmarcado, não aparece em nenhuma página.')
 
     class Meta:
         verbose_name = 'membro da equipe'
