@@ -112,7 +112,7 @@ class CatalogoItemSerializer(serializers.Serializer):
             'resumo': produto.resumo,
             'imagem': _imagem(produto, self.context.get('request')),
             'carga_horaria': produto.carga_horaria,
-            'qtd_modulos': produto.modulos_publicados().count() if formacao else None,
+            'qtd_modulos': produto.grade().count() if formacao else None,
             'matriculas_abertas': bool(turmas),
             'proxima_turma': {'id': proxima.pk, 'codigo': proxima.codigo,
                               'inicio': proxima.inicio} if proxima else None,
@@ -167,7 +167,7 @@ class FormacaoDetalheSerializer(serializers.ModelSerializer):
 
     def _modulos(self, obj):
         if not hasattr(self, '_cache_modulos'):
-            self._cache_modulos = list(obj.modulos_publicados().prefetch_related('curso__aulas'))
+            self._cache_modulos = list(obj.grade().prefetch_related('curso__aulas'))
         return self._cache_modulos
 
     def get_modulos(self, obj):
@@ -175,7 +175,8 @@ class FormacaoDetalheSerializer(serializers.ModelSerializer):
             {
                 'ordem': i,
                 'nome': m.curso.nome,
-                'slug': m.curso.slug,
+                # Despublicado: sem página no site, então sem link.
+                'slug': m.curso.slug if m.curso.publicado else None,
                 'carga_horaria': m.curso.carga_horaria,
                 'professor': m.curso.professor.nome if m.curso.professor else None,
                 'aulas': _aulas(m.curso),

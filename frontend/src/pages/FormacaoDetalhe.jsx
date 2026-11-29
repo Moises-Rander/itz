@@ -19,7 +19,7 @@ function Grade({ modulos }) {
       {!modulos.length && <p className="text-sm text-muted-foreground">Grade a definir.</p>}
       <ol className="divide-y overflow-hidden empty:hidden rounded-xl border bg-card">
         {modulos.map((m) => (
-          <li key={m.slug}>
+          <li key={m.ordem}>
             <details className="group">
               <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
@@ -36,9 +36,11 @@ function Grade({ modulos }) {
               </summary>
               <div className="space-y-3 px-4 pb-4 sm:pl-14">
                 <ListaAulas aulas={m.aulas} />
-                <Link to={`/cursos/${m.slug}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-                  Ver o curso <ArrowRight className="h-4 w-4" />
-                </Link>
+                {m.slug && (
+                  <Link to={`/cursos/${m.slug}`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+                    Ver o curso <ArrowRight className="h-4 w-4" />
+                  </Link>
+                )}
               </div>
             </details>
           </li>

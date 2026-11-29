@@ -51,7 +51,8 @@ class ProdutoBase(models.Model):
     carga_horaria = models.PositiveIntegerField('carga horária (horas)', default=0)
     publicado = models.BooleanField(
         'publicado', default=True,
-        help_text='Desmarcado, some de todo o site (inclusive da grade das formações). '
+        help_text='Desmarcado, some da home, da lista de cursos e da página própria. Como '
+                  'módulo, continua na grade das formações (só com nome, professor e aulas). '
                   'A matrícula abre sozinha quando houver uma turma vigente.',
     )
     valor_matricula_padrao = models.DecimalField(
@@ -136,9 +137,10 @@ class Formacao(ProdutoBase):
             raise ValidationError({'mensalidade_pix': 'Aceite ao menos uma forma de pagamento '
                                                       'para as mensalidades.'})
 
-    def modulos_publicados(self):
-        """Módulos visíveis no site (cursos despublicados somem da grade)."""
-        return self.modulos.filter(curso__publicado=True).select_related(
+    def grade(self):
+        """Módulos da grade, na ordem. Inclui cursos despublicados: eles aparecem
+        na grade, só sem link para a página própria."""
+        return self.modulos.select_related(
             'curso', 'curso__professor')
 
 

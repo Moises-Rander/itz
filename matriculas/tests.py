@@ -303,12 +303,18 @@ class CatalogoApiTests(Base):
         self.assertEqual([p['nome'] for p in r['professores']], ['Prof. Ana'])  # sem repetir
         self.assertEqual(r['turmas'][0]['codigo'], '2027.1')
 
-    def test_curso_despublicado_some_da_grade_e_do_site(self):
+    def test_curso_despublicado_fica_na_grade_sem_link_e_some_do_site(self):
         self.grego.publicado = False
         self.grego.save()
         r = self.api.get(f'/api/formacoes/{self.form.slug}/').json()
-        self.assertEqual([m['nome'] for m in r['modulos']], ['Hebraico Básico'])
+        self.assertEqual([m['nome'] for m in r['modulos']], ['Hebraico Básico', 'Grego Básico'])
+        self.assertIsNone(r['modulos'][1]['slug'])
+        self.assertEqual(r['modulos'][1]['professor'], 'Prof. Ana')
         self.assertEqual(self.api.get(f'/api/cursos/{self.grego.slug}/').status_code, 404)
+        catalogo = self.api.get('/api/catalogo/').json()
+        self.assertNotIn('Grego Básico', [i['nome'] for i in catalogo])
+        formacao = next(i for i in catalogo if i['tipo'] == 'formacao')
+        self.assertEqual(formacao['qtd_modulos'], 2)
 
     def test_professores_da_home_vem_da_equipe(self):
         MembroEquipe.objects.create(nome='Reitor', cargo='Reitor')  # não dá aula nem destaque
