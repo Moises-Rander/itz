@@ -83,6 +83,7 @@ def calcular_preco(turma, cupom=None, hoje=None):
         mensalidade = {
             'valor': Decimal(turma.valor_mensalidade_efetivo or 0),
             'quantidade': turma.qtd_mensalidades,
+            'formas': turma.formacao.formas_mensalidade(),
         }
     original = Decimal(turma.valor_matricula_efetivo or 0)
     promocao = promocao_vigente(turma, hoje)
@@ -99,12 +100,14 @@ def calcular_preco(turma, cupom=None, hoje=None):
     }
 
 
-def opcoes_parcelamento(valor_a_vista):
-    """[{parcelas, valor_parcela, valor_total}] de 1x até MAX_PARCELAS, com o
-    acréscimo cadastrado repassado ao aluno."""
+def opcoes_parcelamento(valor_a_vista, max_parcelas=None):
+    """[{parcelas, valor_parcela, valor_total}] de 1x até ``max_parcelas`` (o do
+    curso/formação; padrão MAX_PARCELAS), com o acréscimo cadastrado repassado
+    ao aluno."""
+    limite = min(max_parcelas or settings.MAX_PARCELAS, settings.MAX_PARCELAS)
     taxas = dict(TaxaParcelamento.objects.values_list('parcelas', 'acrescimo_percentual'))
     opcoes = []
-    for n in range(1, settings.MAX_PARCELAS + 1):
+    for n in range(1, max(limite, 1) + 1):
         acrescimo = Decimal(taxas.get(n, 0)) if n > 1 else ZERO
         total = (valor_a_vista * (1 + acrescimo / 100)).quantize(CENTAVO, ROUND_HALF_UP)
         opcoes.append({
@@ -117,7 +120,31 @@ def opcoes_parcelamento(valor_a_vista):
 
 
 def _valor_total(valor_a_vista, parcelas):
-    return opcoes_parcelamento(valor_a_vista)[parcelas - 1]['valor_total']
+    return opcoes_parcelamento(valor_a_vista, parcelas)[parcelas - 1]['valor_total']
+
+
+def validar_forma_matricula(turma, metodo, parcelas, valor_a_vista):
+    """A forma e as parcelas escolhidas são aceitas pelo curso/formação?
+    (Matrícula gratuita não passa pelo pagamento.)"""
+    if valor_a_vista == ZERO:
+        return
+    produto = turma.produto
+    if metodo not in produto.formas_matricula():
+        raise ValidationError({'metodo': 'Esta forma de pagamento não é aceita neste curso.'})
+    if metodo == Matricula.Metodo.CARTAO and parcelas > produto.parcelas_maximas():
+        raise ValidationError(
+            {'parcelas': f'Este curso aceita até {produto.parcelas_maximas()}x no cartão.'})
+
+
+def formas_mensalidade(mens):
+    formacao = mens.matricula.turma.formacao
+    return formacao.formas_mensalidade() if formacao else ['PIX', 'BOLETO', 'CARTAO']
+
+
+def _forma_aceita(mens, metodo):
+    if metodo not in formas_mensalidade(mens):
+        raise ValidationError({'detail': 'Esta forma de pagamento não é aceita para esta '
+                                         'mensalidade.'})
 
 
 # ---------------------------------------------------------------------------
@@ -198,6 +225,7 @@ def _reservar(*, turma_id, aluno, metodo, parcelas, codigo_cupom, ip):
     preco = calcular_preco(turma, cupom)
     if metodo == Matricula.Metodo.PIX:
         parcelas = 1
+    validar_forma_matricula(turma, metodo, parcelas, preco['valor_a_vista'])
     mensalidade = preco['mensalidade']
     matricula = Matricula.objects.create(
         aluno=aluno, turma=turma, metodo=metodo, parcelas=parcelas,
@@ -686,6 +714,7 @@ def _pagavel(mens):
 def pix_da_mensalidade(mens):
     """QR Code e copia-e-cola da mensalidade. Levanta PagamentoIndisponivel."""
     _pagavel(mens)
+    _forma_aceita(mens, 'PIX')
     try:
         client = get_asaas_client()
         mens = garantir_cobranca(mens, client)
@@ -702,6 +731,7 @@ def pix_da_mensalidade(mens):
 def boleto_da_mensalidade(mens):
     """Linha digitável e PDF do boleto. Levanta PagamentoIndisponivel."""
     _pagavel(mens)
+    _forma_aceita(mens, 'BOLETO')
     try:
         client = get_asaas_client()
         mens = garantir_cobranca(mens, client)
@@ -722,6 +752,7 @@ def pagar_mensalidade_cartao(mens, *, cartao, endereco):
     """Paga a mensalidade no cartão, à vista. Levanta CartaoRecusado ou
     PagamentoIndisponivel."""
     _pagavel(mens)
+    _forma_aceita(mens, 'CARTAO')
     client = get_asaas_client()
     try:
         mens = garantir_cobranca(mens, client)

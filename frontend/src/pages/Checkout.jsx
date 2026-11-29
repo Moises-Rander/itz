@@ -49,6 +49,12 @@ function errosDaApi(data) {
   return saida
 }
 
+const NOMES_FORMAS = { PIX: 'PIX', BOLETO: 'boleto', CARTAO: 'cartão' }
+const nomesFormas = (formas = ['PIX', 'BOLETO', 'CARTAO']) => {
+  const n = formas.map((f) => NOMES_FORMAS[f])
+  return n.length > 1 ? `${n.slice(0, -1).join(', ')} ou ${n.at(-1)}` : n[0]
+}
+
 function Resumo({ turma, preco, parcelas, metodo }) {
   const opcao = preco?.parcelamento?.[parcelas - 1]
   const total = metodo === 'CARTAO' && opcao ? opcao.valor_total : preco?.valor_a_vista
@@ -98,7 +104,7 @@ function Resumo({ turma, preco, parcelas, metodo }) {
                 Depois: <strong className="text-foreground">
                   {restantes} {restantes === 1 ? 'mensalidade' : 'mensalidades'} de {formatarBRL(mensalidade.valor)}
                 </strong>, uma por mês a partir do 2º mês de aula, pagas pelo portal do aluno
-                (PIX, boleto ou cartão).
+                ({nomesFormas(mensalidade.formas)}).
               </div>
             )}
           </dl>
@@ -154,7 +160,10 @@ export default function Checkout() {
   const entrarUrl = `/portal/entrar?voltar=${encodeURIComponent(`/matricula/${turma.id}`)}`
   // Matrícula gratuita (taxa 0 ou cupom de 100%): confirma sem pagamento.
   const gratuita = !!precoAtual && Number(precoAtual.valor_a_vista) === 0
-  const metodoEfetivo = gratuita ? 'PIX' : metodo
+  // Formas aceitas pelo curso/formação; a escolhida cai na primeira aceita.
+  const formas = precoAtual?.formas_pagamento || ['PIX', 'CARTAO']
+  const metodoAtivo = formas.includes(metodo) ? metodo : formas[0]
+  const metodoEfetivo = gratuita ? 'PIX' : metodoAtivo
   const set = (setter, campo, mascara) => (e) => {
     const valor = mascara ? mascara(e.target.value) : e.target.value
     setter((s) => ({ ...s, [campo]: valor }))
@@ -301,19 +310,20 @@ export default function Checkout() {
                   {precoAtual?.mensalidade?.quantidade > 0 && ' As mensalidades ficam no portal do aluno.'}
                 </p>
               ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className={cn('grid gap-3', formas.length > 1 && 'sm:grid-cols-2')}>
                 {[
                   { v: 'PIX', label: 'PIX', desc: 'Confirmação em segundos', Icon: QrCode },
-                  { v: 'CARTAO', label: 'Cartão de crédito', desc: `Em até ${maxParcelas}x`, Icon: CreditCard },
-                ].map(({ v, label, desc, Icon }) => (
+                  { v: 'CARTAO', label: 'Cartão de crédito',
+                    desc: maxParcelas > 1 ? `Em até ${maxParcelas}x` : 'À vista', Icon: CreditCard },
+                ].filter(({ v }) => formas.includes(v)).map(({ v, label, desc, Icon }) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => setMetodo(v)}
-                    aria-pressed={metodo === v}
+                    aria-pressed={metodoAtivo === v}
                     className={cn(
                       'flex items-center gap-3 rounded-lg border p-4 text-left transition-colors',
-                      metodo === v ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-accent'
+                      metodoAtivo === v ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-accent'
                     )}
                   >
                     <Icon className="h-6 w-6 text-primary" />
@@ -326,7 +336,7 @@ export default function Checkout() {
               </div>
               )}
 
-              {!gratuita && metodo === 'CARTAO' && (
+              {!gratuita && metodoAtivo === 'CARTAO' && (
                 <CamposCartao cartao={cartao} endereco={endereco} setCartao={setCartao} setEndereco={setEndereco} alterar={set} erros={erros}>
                   {maxParcelas > 1 && (
                     <div className="space-y-1.5 sm:col-span-6">
@@ -378,7 +388,7 @@ export default function Checkout() {
                   ? 'Processando...'
                   : gratuita
                   ? 'Confirmar matrícula'
-                  : metodo === 'PIX'
+                  : metodoEfetivo === 'PIX'
                   ? 'Gerar PIX'
                   : 'Pagar com cartão'}
               </Button>

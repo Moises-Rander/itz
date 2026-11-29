@@ -138,6 +138,34 @@ function Cartao({ m }) {
   )
 }
 
+// Só as formas que a formação aceita; a escolhida cai na primeira aceita.
+function FormasPagamento({ m, metodo, setMetodo }) {
+  const aceitas = m.pagamento?.formas || METODOS.map(({ v }) => v)
+  const opcoes = METODOS.filter(({ v }) => aceitas.includes(v))
+  if (!opcoes.length) return <Alerta>Nenhuma forma de pagamento disponível. Fale com a secretaria.</Alerta>
+  const ativo = aceitas.includes(metodo) ? metodo : opcoes[0].v
+  return (
+    <>
+      {opcoes.length > 1 && (
+        <div className={cn('grid gap-2', opcoes.length === 3 ? 'grid-cols-3' : 'grid-cols-2')} role="tablist">
+          {opcoes.map(({ v, label, Icon }) => (
+            <button key={v} type="button" role="tab" aria-selected={ativo === v} onClick={() => setMetodo(v)}
+              className={cn(
+                'flex flex-col items-center gap-1 rounded-lg border p-3 text-sm font-medium transition-colors',
+                ativo === v ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-accent'
+              )}>
+              <Icon className="h-5 w-5 text-primary" /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {ativo === 'PIX' && <Pix m={m} />}
+      {ativo === 'BOLETO' && <Boleto m={m} />}
+      {ativo === 'CARTAO' && <Cartao m={m} />}
+    </>
+  )
+}
+
 function Conteudo({ id }) {
   const [metodo, setMetodo] = useState('PIX')
   const { data: m, isLoading, isError, refetch } = useMensalidade(id, { aguardandoPix: metodo === 'PIX' })
@@ -164,22 +192,7 @@ function Conteudo({ id }) {
       ) : m.status === 'CANCELADA' ? (
         <Alerta>Esta mensalidade foi cancelada.</Alerta>
       ) : (
-        <>
-          <div className="grid grid-cols-3 gap-2" role="tablist">
-            {METODOS.map(({ v, label, Icon }) => (
-              <button key={v} type="button" role="tab" aria-selected={metodo === v} onClick={() => setMetodo(v)}
-                className={cn(
-                  'flex flex-col items-center gap-1 rounded-lg border p-3 text-sm font-medium transition-colors',
-                  metodo === v ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-accent'
-                )}>
-                <Icon className="h-5 w-5 text-primary" /> {label}
-              </button>
-            ))}
-          </div>
-          {metodo === 'PIX' && <Pix m={m} />}
-          {metodo === 'BOLETO' && <Boleto m={m} />}
-          {metodo === 'CARTAO' && <Cartao m={m} />}
-        </>
+        <FormasPagamento m={m} metodo={metodo} setMetodo={setMetodo} />
       )}
     </div>
   )

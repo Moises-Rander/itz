@@ -39,6 +39,7 @@ from .services import (
     PagamentoIndisponivel,
     atualizar_mensalidade,
     boleto_da_mensalidade,
+    formas_mensalidade,
     pagar_mensalidade_cartao,
     pix_da_mensalidade,
 )
@@ -195,6 +196,7 @@ def _mensalidades_do(aluno):
 def _detalhe(mens):
     dados = MensalidadeSerializer(mens).data
     dados['pagamento'] = {
+        'formas': formas_mensalidade(mens),
         'fatura_url': mens.fatura_url or None,
         'boleto_url': mens.boleto_url or None,
         'linha_digitavel': mens.linha_digitavel or None,

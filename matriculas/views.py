@@ -26,6 +26,7 @@ from .services import (
     processar_webhook,
     resolver_cupom,
     rotina_diaria,
+    validar_forma_matricula,
     webhook_autentico,
 )
 
@@ -58,7 +59,9 @@ class SimularPrecoView(APIView):
             'desconto_cupom': p['desconto_cupom'],
             'cupom': cupom.codigo if cupom else None,
             'valor_a_vista': p['valor_a_vista'],
-            'parcelamento': opcoes_parcelamento(p['valor_a_vista']),
+            'parcelamento': opcoes_parcelamento(
+                p['valor_a_vista'], turma.produto.parcelas_maximas()),
+            'formas_pagamento': turma.produto.formas_matricula(),
             'mensalidade': p['mensalidade'],
         })
 
@@ -86,7 +89,9 @@ class CheckoutView(APIView):
             raise NotFound('Turma não encontrada.')
         if not turma.disponivel():
             raise ValidationError({'turma': 'Esta turma não está mais disponível para matrícula.'})
-        resolver_cupom(d['codigo_cupom'], turma)
+        cupom = resolver_cupom(d['codigo_cupom'], turma)
+        validar_forma_matricula(turma, d['metodo'], d['parcelas'],
+                                calcular_preco(turma, cupom)['valor_a_vista'])
         aluno = preparar_aluno(
             dados=dict(d.get('aluno') or {}), senha=d.get('senha'), aluno_logado=logado)
         if logado is None:

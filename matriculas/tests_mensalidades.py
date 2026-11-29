@@ -89,7 +89,7 @@ class CatalogoPagamentoTests(MensalidadeBase):
     def test_api_mostra_mensalidade_da_formacao(self):
         turma = self.api.get(f'/api/formacoes/{self.form.slug}/').json()['turmas'][0]
         self.assertEqual(turma['preco']['valor_a_vista'], '100.00')
-        self.assertEqual(turma['preco']['mensalidade'], {'valor': '250.00', 'quantidade': 6})
+        self.assertEqual(turma['preco']['mensalidade'], {'valor': '250.00', 'quantidade': 6, 'formas': ['PIX', 'BOLETO', 'CARTAO']})
         curso = self.api.get(f'/api/cursos/{self.hebraico.slug}/').json()['turmas'][0]
         self.assertIsNone(curso['preco']['mensalidade'])
 
@@ -387,3 +387,73 @@ class PortalMensalidadesTests(MensalidadeBase):
         self.assertIsNone(r.json()['pagamento'])
         r = self.api.post(f'/api/portal/mensalidades/{self.mens.pk}/pix/')
         self.assertEqual(r.status_code, 400)  # já paga
+
+
+class FormasDePagamentoTests(MensalidadeBase):
+    """Formas de pagamento e máximo de parcelas configurados no curso/formação."""
+
+    def test_catalogo_e_simulacao_respeitam_o_curso(self):
+        self.hebraico.matricula_cartao = True
+        self.hebraico.matricula_pix = False
+        self.hebraico.max_parcelas = 3
+        self.hebraico.save()
+        turma = self.api.get(f'/api/cursos/{self.hebraico.slug}/').json()['turmas'][0]
+        self.assertEqual(turma['preco']['formas_pagamento'], ['CARTAO'])
+        self.assertEqual(turma['preco']['parcelamento']['parcelas'], 3)
+        r = self.api.post('/api/checkout/preco/', {'turma': self.t_heb.pk}, format='json')
+        self.assertEqual(len(r.json()['parcelamento']), 3)
+        self.assertEqual(r.json()['formas_pagamento'], ['CARTAO'])
+
+    def test_sem_cartao_so_a_vista(self):
+        self.hebraico.matricula_cartao = False
+        self.hebraico.save()
+        turma = self.api.get(f'/api/cursos/{self.hebraico.slug}/').json()['turmas'][0]
+        self.assertEqual(turma['preco']['parcelamento']['parcelas'], 1)
+
+    def test_checkout_recusa_forma_ou_parcelas_nao_aceitas(self):
+        self.hebraico.matricula_pix = False
+        self.hebraico.max_parcelas = 2
+        self.hebraico.save()
+        r = self._checkout(self.t_heb)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('metodo', r.json())
+        r = self._checkout(self.t_heb, metodo='CARTAO', parcelas=3,
+                           cartao=CARTAO, endereco=ENDERECO)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('parcelas', r.json())
+        self.assertFalse(Aluno.objects.filter(cpf=CPF).exists())  # nada criado
+        r = self._checkout(self.t_heb, metodo='CARTAO', parcelas=2,
+                           cartao=CARTAO, endereco=ENDERECO)
+        self.assertEqual(r.status_code, 201, r.content)
+
+    def test_matricula_gratuita_ignora_formas(self):
+        self.hebraico.matricula_pix = False
+        self.hebraico.save()
+        self.t_heb.valor_matricula = Decimal('0')
+        self.t_heb.save()
+        self.assertEqual(self._checkout(self.t_heb).status_code, 201)
+
+    def test_produto_exige_ao_menos_uma_forma(self):
+        from django.core.exceptions import ValidationError
+        self.hebraico.matricula_pix = self.hebraico.matricula_cartao = False
+        with self.assertRaises(ValidationError):
+            self.hebraico.clean()
+        self.form.mensalidade_pix = self.form.mensalidade_boleto = False
+        self.form.mensalidade_cartao = False
+        with self.assertRaises(ValidationError) as ctx:
+            self.form.clean()
+        self.assertIn('mensalidade_pix', ctx.exception.message_dict)
+
+    def test_portal_so_oferece_formas_da_formacao(self):
+        m = self._pagar_checkout(self.t_form)
+        mens = m.mensalidades.first()
+        self.form.mensalidade_boleto = False
+        self.form.mensalidade_cartao = False
+        self.form.save()
+        r = self.api.get(f'/api/portal/mensalidades/{mens.pk}/')
+        self.assertEqual(r.json()['pagamento']['formas'], ['PIX'])
+        self.assertEqual(self.api.post(f'/api/portal/mensalidades/{mens.pk}/boleto/').status_code, 400)
+        r = self.api.post(f'/api/portal/mensalidades/{mens.pk}/cartao/',
+                          {'cartao': CARTAO, 'endereco': ENDERECO}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.api.post(f'/api/portal/mensalidades/{mens.pk}/pix/').status_code, 200)

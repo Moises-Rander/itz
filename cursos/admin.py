@@ -41,7 +41,8 @@ class CursoAdmin(TurmasDoProdutoMixin, admin.ModelAdmin):
     inlines = (AulaInline,)
     fieldsets = (
         (None, {'fields': DADOS_PRODUTO + ('professor', 'formacoes_col')}),
-        ('Pagamento', {'fields': ('valor_matricula_padrao',)}),
+        ('Pagamento', {'fields': ('valor_matricula_padrao', ('matricula_pix', 'matricula_cartao'),
+                                  'max_parcelas')}),
     )
 
     @admin.display(description='aulas')
@@ -77,7 +78,9 @@ class FormacaoAdmin(TurmasDoProdutoMixin, admin.ModelAdmin):
         ('Pagamento', {
             'description': 'Padrão das turmas desta formação (cada turma pode ter o seu). '
                            'Mensalidades: uma por mês de aula, a partir do 2º mês.',
-            'fields': ('valor_matricula_padrao', 'valor_mensalidade_padrao'),
+            'fields': ('valor_matricula_padrao', ('matricula_pix', 'matricula_cartao'),
+                       'max_parcelas', 'valor_mensalidade_padrao',
+                       ('mensalidade_pix', 'mensalidade_boleto', 'mensalidade_cartao')),
         }),
     )
 

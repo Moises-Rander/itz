@@ -31,7 +31,8 @@ def _preco(turma):
     """Matrícula (com a promoção vigente) + maior parcelamento + mensalidades."""
     from matriculas.services import calcular_preco, opcoes_parcelamento
     p = calcular_preco(turma)
-    maior = opcoes_parcelamento(p['valor_a_vista'])[-1]
+    produto = turma.produto
+    maior = opcoes_parcelamento(p['valor_a_vista'], produto.parcelas_maximas())[-1]
     mensalidade = p['mensalidade']
     return {
         'valor_original': str(p['valor_original']),
@@ -44,9 +45,11 @@ def _preco(turma):
             'valor_total': str(maior['valor_total']),
             'com_juros': maior['com_juros'],
         },
+        'formas_pagamento': produto.formas_matricula(),
         'mensalidade': {
             'valor': str(mensalidade['valor']),
             'quantidade': mensalidade['quantidade'],
+            'formas': mensalidade['formas'],
         } if mensalidade else None,
     }
 

@@ -18,6 +18,7 @@ da turma ou, em branco, do padrão do curso/formação.
 import calendar
 from datetime import date
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -57,6 +58,15 @@ class ProdutoBase(models.Model):
         'taxa de matrícula (padrão)', max_digits=10, decimal_places=2, default=0,
         help_text='Usada nas turmas que deixarem o valor em branco. Pode ser 0.',
     )
+    # Formas de pagamento da taxa de matrícula (boleto não: a vaga fica reservada
+    # só alguns minutos esperando o pagamento).
+    matricula_pix = models.BooleanField('matrícula por PIX', default=True)
+    matricula_cartao = models.BooleanField('matrícula no cartão de crédito', default=True)
+    max_parcelas = models.PositiveSmallIntegerField(
+        'máximo de parcelas no cartão', default=12,
+        help_text='Parcelamento da taxa de matrícula. O acréscimo de cada parcela vem de '
+                  '"Taxas de parcelamento".',
+    )
 
     class Meta:
         abstract = True
@@ -64,6 +74,23 @@ class ProdutoBase(models.Model):
 
     def __str__(self):
         return self.nome
+
+    def formas_matricula(self):
+        return [m for m, ok in (('PIX', self.matricula_pix), ('CARTAO', self.matricula_cartao))
+                if ok]
+
+    def parcelas_maximas(self):
+        return 1 if not self.matricula_cartao else max(
+            1, min(self.max_parcelas or 1, settings.MAX_PARCELAS))
+
+    def clean(self):
+        super().clean()
+        if not self.formas_matricula():
+            raise ValidationError({'matricula_pix': 'Aceite ao menos uma forma de pagamento '
+                                                    'para a matrícula.'})
+        if not (1 <= (self.max_parcelas or 0) <= settings.MAX_PARCELAS):
+            raise ValidationError(
+                {'max_parcelas': f'Use de 1 a {settings.MAX_PARCELAS} parcelas.'})
 
     def save(self, *args, **kwargs):
         if not self.slug:
@@ -87,6 +114,10 @@ class Formacao(ProdutoBase):
         'mensalidade (padrão)', max_digits=10, decimal_places=2, null=True, blank=True,
         help_text='Usada nas turmas que deixarem o valor em branco.',
     )
+    mensalidade_pix = models.BooleanField('mensalidade por PIX', default=True)
+    mensalidade_boleto = models.BooleanField('mensalidade por boleto', default=True)
+    mensalidade_cartao = models.BooleanField(
+        'mensalidade no cartão de crédito', default=True, help_text='Sempre à vista.')
     cursos = models.ManyToManyField(
         Curso, through='ModuloFormacao', related_name='formacoes', verbose_name='módulos',
     )
@@ -94,6 +125,16 @@ class Formacao(ProdutoBase):
     class Meta(ProdutoBase.Meta):
         verbose_name = 'formação'
         verbose_name_plural = 'formações'
+
+    def formas_mensalidade(self):
+        return [m for m, ok in (('PIX', self.mensalidade_pix), ('BOLETO', self.mensalidade_boleto),
+                                ('CARTAO', self.mensalidade_cartao)) if ok]
+
+    def clean(self):
+        super().clean()
+        if not self.formas_mensalidade():
+            raise ValidationError({'mensalidade_pix': 'Aceite ao menos uma forma de pagamento '
+                                                      'para as mensalidades.'})
 
     def modulos_publicados(self):
         """Módulos visíveis no site (cursos despublicados somem da grade)."""
