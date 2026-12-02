@@ -36,7 +36,7 @@ class Base(TestCase):
         from django.core.cache import cache
         cache.clear()  # limites de tentativa (throttle) não vazam entre testes
         self.api = APIClient()
-        self.prof = MembroEquipe.objects.create(nome='Prof. Ana', cargo='Professor',
+        self.prof = MembroEquipe.objects.create(nome='Prof. Ana', cargo=MembroEquipe.Cargo.PROFESSOR,
                                                 titulacao='Mestre')
         self.hebraico = Curso.objects.create(nome='Hebraico Básico', carga_horaria=40,
                                              professor=self.prof)
@@ -317,8 +317,8 @@ class CatalogoApiTests(Base):
         self.assertEqual(formacao['qtd_modulos'], 2)
 
     def test_professores_da_home_vem_da_equipe(self):
-        MembroEquipe.objects.create(nome='Reitor', cargo='Reitor')  # não dá aula nem destaque
-        MembroEquipe.objects.create(nome='Destaque', cargo='Professor', exibir_na_home=True)
+        MembroEquipe.objects.create(nome='Reitor', cargo=MembroEquipe.Cargo.REITOR)  # não dá aula nem destaque
+        MembroEquipe.objects.create(nome='Destaque', cargo=MembroEquipe.Cargo.PROFESSOR, exibir_na_home=True)
         nomes = {p['nome'] for p in self.api.get('/api/professores/').json()}
         self.assertEqual(nomes, {'Prof. Ana', 'Destaque'})
         home = self.api.get('/api/professores/?home=1').json()

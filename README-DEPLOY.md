@@ -248,7 +248,7 @@ funcionarem ao recarregar a página. Cada push na `main` publica o frontend sozi
 
 Acesse `https://admin.itzait.com.br/` e cadastre, nesta ordem:
 
-1. **Membros da equipe**: reitoria, secretaria e **professores** (cargo "Professor",
+1. **Membros da equipe**: reitoria, secretaria e **professores** (cargo _Professor_,
    titulação, foto). Marque _exibir na home_ para os destaques de "Nossos professores".
 2. **Cursos**: resumo, descrição, carga horária, imagem, **professor**, **taxa de matrícula**
    (pode ser 0) e as **aulas** (na própria tela). Cada curso pode ser vendido avulso e ser

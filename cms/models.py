@@ -33,8 +33,16 @@ class MembroEquipe(models.Model):
     Os professores dos cursos também são membros da equipe (Curso.professor).
     """
 
+    class Cargo(models.TextChoices):
+        REITOR = 'REITOR', 'Reitor'
+        VICE_REITOR = 'VICE_REITOR', 'Vice-reitor'
+        DIRETOR = 'DIRETOR', 'Diretor'
+        COORDENADOR = 'COORDENADOR', 'Coordenador'
+        SECRETARIO = 'SECRETARIO', 'Secretário'
+        PROFESSOR = 'PROFESSOR', 'Professor'
+
     nome = models.CharField('nome', max_length=150)
-    cargo = models.CharField('cargo', max_length=120, help_text='Ex.: Reitor, Professor.')
+    cargo = models.CharField('cargo', max_length=20, choices=Cargo.choices)
     titulacao = models.CharField('titulação', max_length=150, blank=True,
                                  help_text='Ex.: Mestre em Teologia.')
     bio = models.TextField('bio', blank=True)
@@ -53,7 +61,7 @@ class MembroEquipe(models.Model):
         ordering = ['ordem', 'nome']
 
     def __str__(self):
-        return f'{self.nome} — {self.cargo}'
+        return f'{self.nome} — {self.get_cargo_display()}'
 
 
 class Depoimento(models.Model):

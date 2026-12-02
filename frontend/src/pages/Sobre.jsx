@@ -67,7 +67,7 @@ function Equipe() {
                     </span>
                   )}
                   <p className="mt-4 font-semibold">{m.nome}</p>
-                  <p className="text-sm text-primary">{m.cargo}</p>
+                  <p className="text-sm text-primary">{m.cargo_display}</p>
                   {m.titulacao && <p className="text-sm text-muted-foreground">{m.titulacao}</p>}
                   {m.bio && <p className="mt-2 text-sm text-muted-foreground">{m.bio}</p>}
                 </CardContent>

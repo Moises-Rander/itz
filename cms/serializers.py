@@ -12,9 +12,11 @@ class ConteudoInstitucionalSerializer(serializers.ModelSerializer):
 
 
 class MembroEquipeSerializer(serializers.ModelSerializer):
+    cargo_display = serializers.CharField(source='get_cargo_display', read_only=True)
+
     class Meta:
         model = MembroEquipe
-        fields = ('id', 'nome', 'cargo', 'titulacao', 'bio', 'foto', 'ordem')
+        fields = ('id', 'nome', 'cargo', 'cargo_display', 'titulacao', 'bio', 'foto', 'ordem')
 
 
 class DepoimentoSerializer(serializers.ModelSerializer):
